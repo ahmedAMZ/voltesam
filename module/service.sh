@@ -1,0 +1,92 @@
+#!/system/bin/sh
+# VoLTE Keeper - root side. The Android app does the watching; this script only does what
+# needs root/shell: bind the IMS service, grant a permission, start the app.
+
+MODDIR=${0%/*}
+IMS=com.langsdorff.flossims
+APP=com.ahmad.voltekeeper
+LOG=/data/local/tmp/voltekeeper.log
+
+log() { echo "$(date +%H:%M:%S) $*" >> "$LOG"; }
+
+[ -f "$LOG" ] && [ "$(wc -c < "$LOG")" -gt 50000 ] && : > "$LOG"
+
+until [ "$(getprop sys.boot_completed)" = "1" ]; do sleep 2; done
+sleep 5
+
+# com.android.phone keeps this binding only in memory, so it has to be repeated whenever
+# the phone process restarts (see the loop below). Same call the Floss IMS module made.
+bind_ims() {
+  for slot in 0 1; do
+    out=$(cmd phone ims set-ims-service -s "$slot" -d -f 0,1 "$IMS" 2>&1)
+    log "bind slot $slot: ${out:-ok}"
+  done
+}
+
+# The GSI's APN list has no "ims" APN for some carriers; without it there is no IMS data
+# network and VoLTE cannot register. For every inserted SIM whose PLMN has no ims-type APN:
+#   - use the verified entry from apn-ims.conf (numeric|apn|protocol|roaming_protocol), or
+#   - else the GSMA default ("ims", IPv4v6), unless persist.voltekeeper.generic_apn=0.
+# A wrong guess is harmless: the IMS network just fails and the phone stays on 2G/3G/CS voice.
+ensure_apn() {
+  SIMS=$(getprop gsm.sim.operator.numeric | tr ',' ' ')
+  DONE=" "
+  for num in $SIMS; do
+    case "$DONE" in *" $num "*) continue ;; esac
+    DONE="$DONE$num "
+    [ "${#num}" -ge 5 ] || continue
+    have=$(content query --uri content://telephony/carriers --projection _id \
+           --where "numeric='$num' AND type LIKE '%ims%'" 2>&1)
+    case "$have" in *Row:*) log "ims APN for $num already present"; continue ;; esac
+    line=$(grep -m1 "^$num|" "$MODDIR/apn-ims.conf" 2>/dev/null)
+    if [ -n "$line" ]; then
+      IFS='|' read -r _ apn proto roam <<EOF2
+$line
+EOF2
+      src=verified
+    elif [ "$(getprop persist.voltekeeper.generic_apn)" = "0" ]; then
+      log "no ims APN for $num and generic fallback is off"; continue
+    else
+      apn=ims; proto=IPV4V6; roam=IPV4V6; src=generic
+    fi
+    mcc=${num%??}; mnc=${num#???}
+    [ "${#num}" -eq 6 ] && { mcc=${num%???}; mnc=${num#???}; }
+    out=$(content insert --uri content://telephony/carriers \
+      --bind name:s:IMS --bind numeric:s:"$num" --bind mcc:s:"$mcc" --bind mnc:s:"$mnc" \
+      --bind apn:s:"$apn" --bind type:s:ims --bind protocol:s:"$proto" \
+      --bind roaming_protocol:s:"$roam" --bind carrier_enabled:i:1 --bind user_visible:i:0 2>&1)
+    log "ims APN ($src) for $num added: ${out:-ok}"
+  done
+}
+
+# Same idea as the call-fix module v5.4: keep the IMS apps out of Doze/standby (once, at boot).
+exempt_doze() {
+  for pkg in "$IMS" "$APP"; do cmd deviceidle whitelist +"$pkg" >/dev/null 2>&1; done
+}
+
+log "service started (module $(grep -m1 '^version=' "$MODDIR/module.prop"))"
+exempt_doze
+pm grant "$APP" android.permission.READ_PHONE_STATE >/dev/null 2>&1
+am start-service "$APP/.KeeperService" >/dev/null 2>&1
+bind_ims
+
+( sleep 20; ensure_apn; sleep 60; ensure_apn ) &
+
+# One more pass a bit later (idempotent), in case telephony was still starting.
+( sleep 25; bind_ims ) &
+
+# Re-bind when com.android.phone restarts. pidof every 30 s costs almost nothing.
+(
+  LAST=$(pidof com.android.phone)
+  while true; do
+    sleep 30
+    P=$(pidof com.android.phone)
+    if [ -n "$P" ] && [ "$P" != "$LAST" ]; then
+      log "com.android.phone restarted ($LAST -> $P), binding again"
+      sleep 15
+      bind_ims
+      am start-service "$APP/.KeeperService" >/dev/null 2>&1
+      LAST=$P
+    fi
+  done
+) &

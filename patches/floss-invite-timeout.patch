@@ -1,0 +1,74 @@
+diff --git a/app/build.gradle b/app/build.gradle
+index 5eef3cf..eb87632 100644
+--- a/app/build.gradle
++++ b/app/build.gradle
+@@ -12,7 +12,7 @@ android {
+         minSdk 32
+         targetSdk 33
+         versionCode 67
+-        versionName "1.0"
++        versionName "1.0-vk1"
+ 
+         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+         /*externalNativeBuild {
+diff --git a/app/src/main/java/me/phh/sip/SipHandler.kt b/app/src/main/java/me/phh/sip/SipHandler.kt
+index ec0eb29..b50e26c 100644
+--- a/app/src/main/java/me/phh/sip/SipHandler.kt
++++ b/app/src/main/java/me/phh/sip/SipHandler.kt
+@@ -278,6 +278,8 @@ class SipHandler(val ctxt: Context, val slotId: Int) {
+         if (controlSocketOrNull() is SipConnectionTcp) myHandler.postDelayed(keepalive, KEEPALIVE_INTERVAL_MS)
+     }
+ 
++    private val INVITE_NO_RESPONSE_TIMEOUT_MS = 8000L
++
+     private fun worker(name: String, onFailure: (() -> Unit)? = null, block: () -> Unit) = thread(name = name) {
+         try {
+             block()
+@@ -1037,11 +1039,19 @@ a=sendrecv
+     }
+ 
+     @Volatile private var activeCallId: String? = null
++    // Set once any SIP response to the outgoing INVITE arrives
++    @Volatile private var inviteAnswered = false
++    private var inviteTimeout: Runnable? = null
++    private fun cancelInviteTimeout() {
++        inviteTimeout?.let { myHandler.removeCallbacks(it) }
++        inviteTimeout = null
++    }
+     @Volatile private var outgoingRtpSocket: DatagramSocket? = null
+ 
+     // Closing the RTP socket is what unblocks and ends the media threads
+     private fun releaseCall() {
+         callStopped.set(true)
++        cancelInviteTimeout()
+         activeCallId = null
+         currentCall?.imsMediaSession?.let { imsMediaManager.closeSession(it) }
+         currentCall?.rtpSocket?.close()
+@@ -1481,6 +1491,8 @@ a=sendrecv
+             var ringing = false
+             var networkEarlyMedia = false
+             setResponseCallback(msg.headers["call-id"]!![0]) { r: SipResponse ->
++                inviteAnswered = true
++                myHandler.post { cancelInviteTimeout() }
+                 var resp = r
+                 var cseq = resp.headers["cseq"]!![0]
+ 
+@@ -1680,7 +1692,17 @@ a=sendrecv
+                     }*/
+                 false // Return true when we want to stop receiving messages for that call
+             }
+-            if (!send(msg)) dropCall()
++            inviteAnswered = false
++            if (!send(msg)) { dropCall(); return@worker }
++            // Some networks (e.g. a callee without VoLTE) never answer the INVITE: give up and let telephony redial over CS
++            val timeout = Runnable {
++                if (activeCallId == callId && !inviteAnswered && !callStarted.get()) {
++                    Rlog.w(TAG, "No response to INVITE in ${INVITE_NO_RESPONSE_TIMEOUT_MS} ms, falling back to CS")
++                    terminateCall(mapOf("lost" to "true"))
++                }
++            }
++            inviteTimeout = timeout
++            myHandler.postDelayed(timeout, INVITE_NO_RESPONSE_TIMEOUT_MS)
+         }
+     }
+ 

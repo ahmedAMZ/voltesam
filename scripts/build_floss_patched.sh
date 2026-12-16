@@ -1,0 +1,94 @@
+#!/usr/bin/env bash
+# Builds Floss IMS v67 from source with patches/floss-invite-timeout.patch applied and prints
+# (stdout, last line) a directory holding the module's `system/` tree with the patched FlossIms.apk.
+# Any failure -> exit 1 (the caller falls back to the bundled, unpatched v67).
+set -euo pipefail
+ROOT="$PWD"
+BASE_COMMIT="ee1e82fc2fa54ee3118b93aa91ce3c2a83e5b195"   # clangsdorff/ims "Bump versionCode to 67"
+W="$(mktemp -d)"
+log() { echo "[floss-build] $*" >&2; }
+
+SDKM=$(ls "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | sort | tail -n 1)
+log "installing SDK pieces (platform 33, NDK, cmake)"
+yes | "$SDKM" --licenses >/dev/null 2>&1 || true
+"$SDKM" "platforms;android-33" "build-tools;35.0.0" "cmake;3.22.1" >&2
+PJAR="$ANDROID_HOME/platforms/android-33/android.jar"
+cp "$PJAR" "$PJAR.orig"
+NDKV="30.0.16248370"
+if ! "$SDKM" "ndk;$NDKV" >&2; then
+  NDKV=$("$SDKM" --list 2>/dev/null | grep -oE 'ndk;[0-9]+\.[0-9]+\.[0-9]+' | sed 's/ndk;//' | sort -V | tail -n 1)
+  [ -n "$NDKV" ] || { log "no NDK available"; exit 1; }
+  log "pinned NDK not available, using $NDKV"
+  "$SDKM" "ndk;$NDKV" >&2
+  FIX_NDK="$NDKV"
+fi
+
+log "cloning clangsdorff/ims @ ${BASE_COMMIT:0:7}"
+git clone --quiet https://github.com/clangsdorff/ims.git "$W/ims" >&2
+cd "$W/ims"
+git checkout --quiet "$BASE_COMMIT" >&2
+git submodule update --init --recursive --quiet >&2
+[ -f app/jni/rnnoise/src/denoise.c ] || { log "rnnoise submodule missing"; exit 1; }
+
+[ -z "${FIX_NDK:-}" ] || sed -i "s/ndkVersion \".*\"/ndkVersion \"$FIX_NDK\"/" app/build.gradle
+
+log "applying the patch"
+git apply --check "$ROOT/patches/floss-invite-timeout.patch" >&2
+git apply "$ROOT/patches/floss-invite-timeout.patch" >&2
+
+echo "sdk.dir=$ANDROID_HOME" > local.properties
+chmod +x gradlew
+# Floss is written against a hidden-API android.jar (app/libs) that must win over the public SDK jar.
+# (Replacing the SDK jar wholesale is NOT an option: aapt2 needs the resources inside the SDK jar.)
+# Attempts, in order:
+#  1. init script that puts app/libs/android.jar first on every JavaCompile bootstrap classpath
+#  2. the shadowing classes removed from the SDK jar (what the Floss README does), fresh Gradle home
+cat > "$W/bootcp.gradle" <<EOF
+allprojects {
+  tasks.withType(JavaCompile).configureEach {
+    doFirst {
+      options.bootstrapClasspath = files("$PWD/app/libs/android.jar") + (options.bootstrapClasspath ?: files())
+      println "bootstrapClasspath: " + options.bootstrapClasspath.files
+    }
+  }
+}
+EOF
+built=0
+for attempt in bootcp-first strip-classes; do
+  cp "$PJAR.orig" "$PJAR"
+  GRADLE_EXTRA=()
+  case "$attempt" in
+    bootcp-first)  GRADLE_EXTRA=(-I "$W/bootcp.gradle") ;;
+    strip-classes) zip -q -d "$PJAR" 'android/telephony/ims/feature/MmTelFeature*' 'android/telephony/ims/feature/ImsFeature*' >&2 || true
+                   export GRADLE_USER_HOME="$W/gh-$attempt" ;;
+  esac
+  log "building (attempt: $attempt)"
+  if ./gradlew --no-daemon --stacktrace --rerun-tasks --no-build-cache "${GRADLE_EXTRA[@]}" assembleRelease >&2; then built=1; break; fi
+  log "attempt $attempt failed"
+done
+cp "$PJAR.orig" "$PJAR"
+[ "$built" = 1 ] || { log "all build attempts failed"; exit 1; }
+UNSIGNED=$(ls app/build/outputs/apk/release/*.apk | head -n 1)
+[ -f "$UNSIGNED" ] || { log "no release apk produced"; exit 1; }
+
+BT="$ANDROID_HOME/build-tools/35.0.0"
+log "zipalign + sign with the AOSP test platform key (same key as the stock Floss build)"
+"$BT/zipalign" -p -f 4 "$UNSIGNED" "$W/aligned.apk" >&2
+"$BT/apksigner" sign --key keys/platform.pk8 --cert keys/platform.x509.pem \
+  --out "$W/FlossIms.apk" "$W/aligned.apk" >&2
+"$BT/apksigner" verify "$W/FlossIms.apk" >&2
+
+log "sanity checks on the result"
+"$BT/aapt2" dump badging "$W/FlossIms.apk" | grep -q "package: name='com.langsdorff.flossims'" \
+  || { log "unexpected package name"; exit 1; }
+unzip -p "$W/FlossIms.apk" 'classes*.dex' | grep -qa "No response to INVITE" \
+  || { log "patch not present in the built dex"; exit 1; }
+unzip -l "$W/FlossIms.apk" | grep -q "librnnoise_jni.so" || { log "rnnoise lib missing"; exit 1; }
+
+cd "$ROOT"
+OUT="$W/tree"
+mkdir -p "$OUT"
+cp -r prebuilt/flossims-v67/system "$OUT/system"
+cp "$W/FlossIms.apk" "$OUT/system/priv-app/FlossIms/FlossIms.apk"
+log "done"
+echo "$OUT"

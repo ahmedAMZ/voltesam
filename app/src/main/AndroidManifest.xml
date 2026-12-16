@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  VoLTE Keeper: system (priv-app) app, no launcher activity => hidden from the app drawer.
+
+  IMPORTANT: every privileged permission declared here MUST also be listed in
+  module/system/etc/permissions/privapp-permissions-com.ahmad.voltekeeper.xml
+  (scripts/check.py enforces this in CI). A mismatch can stop a device from booting.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+    <uses-permission android:name="android.permission.READ_PRIVILEGED_PHONE_STATE" />
+    <uses-permission android:name="android.permission.READ_PRECISE_PHONE_STATE" />
+    <uses-permission android:name="android.permission.MODIFY_PHONE_STATE" />
+    <uses-permission android:name="android.permission.FORCE_STOP_PACKAGES" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
+    <application
+        android:name=".KeeperApp"
+        android:label="VoLTE Keeper"
+        android:persistent="true"
+        android:directBootAware="true"
+        android:allowBackup="false"
+        android:supportsRtl="true">
+
+        <service
+            android:name=".KeeperService"
+            android:exported="false"
+            android:directBootAware="true" />
+
+    </application>
+</manifest>

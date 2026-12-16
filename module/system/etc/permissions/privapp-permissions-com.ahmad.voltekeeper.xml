@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Must contain EVERY privileged permission declared in app/src/main/AndroidManifest.xml. -->
+<permissions>
+    <privapp-permissions package="com.ahmad.voltekeeper">
+        <permission name="android.permission.MODIFY_PHONE_STATE" />
+        <permission name="android.permission.READ_PRIVILEGED_PHONE_STATE" />
+        <permission name="android.permission.READ_PRECISE_PHONE_STATE" />
+        <permission name="android.permission.FORCE_STOP_PACKAGES" />
+    </privapp-permissions>
+    <hidden-api-whitelisted-app package="com.ahmad.voltekeeper" />
+    <allow-in-power-save package="com.ahmad.voltekeeper" />
+</permissions>
