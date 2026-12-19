@@ -89,3 +89,41 @@ Floss IMS مبني على `phhusson/ims` (GPL-2.0)، والملفات الجاه
 - لو بناء النسخة المعدّلة فشل لأي سبب، الـ workflow بيرجع تلقائيًا لـ v67 الجاهز من غير تعديل (المديول بيتبني في كل الأحوال) — شوف سطر `falling back` في لوج الخطوة "Pick the Floss IMS files".
 - اختيار المصدر من تشغيل الـ workflow يدويًا: `patched` (الافتراضي) / `latest` / `bundled`.
 - ملاحظة صريحة: ده بيعالج التعليق، مش سبب صمت الشبكة نفسه، ولسه ماتجربش على الجهاز.
+
+## إصلاح صدى الصوت بدون ما البلوتوث يبوظ (audiofix) — جديد في v1.3.0
+
+**المشكلة:** الطرف التاني بيسمع صدى صوته. خيار TrebleApp ← Samsung ← *Use alternate audio policy* بيصلحه لكن بيبوّظ البلوتوث.
+
+**اللي اتحلل (من TrebleApp.apk + سكربت الـ GSI):**
+1. الخيار بيكتب خاصية واحدة بس: `persist.sys.phh.caf.audio_policy`.
+2. الـ GSI عنده trigger في `vndk.rc` بيشغّل `phh-prop-handler.sh`، وهو بيعمل: `umount /vendor/etc/audio` ثم
+   **bind-mount** لملف `/vendor/etc/audio_policy_configuration_sec.xml` (سياسة صوت سامسونج الأصلية) فوق
+   `/vendor/etc/audio_policy_configuration.xml`، وبعدين يعيد تشغيل `audioserver` وHAL الصوت.
+3. Floss IMS بيسجّل بـ `AudioSource.VOICE_COMMUNICATION` ويشغّل بـ `STREAM_VOICE_CALL` (وضع VoIP). الإلغاء الفعلي للصدى بيعتمد
+   على مسارات VoIP في سياسة سامسونج (`_sec`)، والسياسة الافتراضية مفيهاش المسارات دي.
+4. نفس ملف `_sec` فيه جزء البلوتوث/A2DP الخاص بسامسونج، وده مش بيناسب ستاك البلوتوث في أندرويد 16 → الميديا بتروح للسماعة الخارجية.
+
+**الحل:** `module/audiofix.sh` + `module/audiofix-merge.awk` — بدل ما نبدّل الملف كله، بنبني ملف **مدموج**:
+الهيكل هو السياسة الافتراضية (البلوتوث/A2DP/USB زي ما هم) + بنضيف من `_sec` بس mixPorts/devicePorts/routes اللي مش بلوتوث
+(وأي حاجة اسمها فيها bluetooth/a2dp/sco/hearing/le_audio مش بتتاخد أبدًا).
+بعد التطبيق بيتأكد إن `audioserver` ثابت وإن السياسة شايفة السماعات، ولو لأ **بيرجّع تلقائيًا** ويسجّل الفشل (`$WORK/bad`) عشان مايكررش.
+
+**الاستخدام:**
+```
+# 1) اقفل خيار TrebleApp (Use alternate audio policy) — لازم يكون OFF
+# 2) ثبّت الموديول وأعمل ريبوت. بعد ~1 دقيقة:
+su -c 'sh /data/adb/modules/voltekeeper/audiofix.sh status'
+su -c 'tail -n 20 /data/local/tmp/voltekeeper.log'
+# تقرير تفصيلي (ابعته لي لو الصدى لسه موجود): /sdcard/audiofix-report.tgz
+su -c 'sh /data/adb/modules/voltekeeper/audiofix.sh report'
+# تعطيل/تراجع:
+su -c 'resetprop -p persist.voltekeeper.audiofix off; sh /data/adb/modules/voltekeeper/audiofix.sh revert'
+```
+`persist.voltekeeper.audiofix` = `apply` (الافتراضي) أو `report` (تقرير بس من غير تغيير) أو `off`.
+
+**حدود صريحة:**
+- **ما اتجربش على جهازك.** الدمج اتختبر على ملفات تجريبية بشكل سامسونج (`scripts/test_audiofix.sh`)، مش على ملفات A05s الحقيقية.
+  لو مفيش فرق "إضافي" بين الملفين (الفرق في `flags` مثلًا) هيطلع `no additive differences` ومش هيغيّر حاجة،
+  ووقتها `report` بيجمّع الملفين والفرق عشان نكتب تعديل مخصوص.
+- لو الصدى مصدره مسار مش في السياسة (مثلًا تأثير AEC في `audio_effects.xml`)، الدمج مش هيصلحه — التقرير بيشمل ملفات الـ effects.
+- مكالمات سماعة البلوتوث (SCO) في وضع VoIP مش داخلة في الدمج عن قصد، عشان نحمي البلوتوث.

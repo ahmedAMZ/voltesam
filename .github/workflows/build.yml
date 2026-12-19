@@ -25,6 +25,9 @@ jobs:
       - name: Safety checks (XML, privapp whitelist, no launcher icon)
         run: python3 scripts/check.py
 
+      - name: Audio-policy merge test (echo fix must never import Bluetooth parts)
+        run: bash scripts/test_audiofix.sh
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin

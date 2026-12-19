@@ -72,6 +72,11 @@ bind_ims
 
 ( sleep 20; ensure_apn; sleep 60; ensure_apn ) &
 
+# Echo fix (other side hears himself): merge Samsung's VoIP audio paths into the DEFAULT audio policy,
+# leaving the Bluetooth part stock. Self-validating with automatic rollback; see audiofix.sh.
+# Disable with: resetprop -p persist.voltekeeper.audiofix off
+( sleep 45; sh "$MODDIR/audiofix.sh" auto ) &
+
 # One more pass a bit later (idempotent), in case telephony was still starting.
 ( sleep 25; bind_ims ) &
 
