@@ -137,3 +137,8 @@ su -c 'resetprop -p persist.voltekeeper.audiofix off; sh /data/adb/modules/volte
 - `_sec` بيضم ملف البلوتوث الخاص بسامسونج (`bluetooth_audio_policy_configuration.xml` + a2dpsink) وبيعلن `halVersion="2.0"` للـ primary
   (الافتراضي 3.0) — ده على الأرجح سبب مشكلة البلوتوث، ومش بنستورده.
 - لو لسه "unhealthy" هتلاقي السبب في اللوج + `fail_logcat.txt` في التقرير.
+
+### تحديث v1.3.3 (بعد tombstones من A05s)
+- السبب الحقيقي لانهيار `audioserver` (`Error frame size was 0 but must be greater than zero` في `AudioStreamOut::open`): ملف السياسة الأساسي **format 7.0** (القوايم بمسافات) بينما `_sec` **format 1.0** (فواصل `,` و`|`). الدمج القديم كان بينسخ `samplingRates="8000,16000,32000,48000"` حرفياً جوّا ملف 7.0 فالـ parser بيقرأها غلط.
+- `audiofix-merge.awk` بيكتشف إصدار الـ BASE وبيحوّل `samplingRates` و`channelMasks` و`flags` للمسافات لما يكون 7.0. اتضاف اختبار في `scripts/test_audiofix.sh`.
+- ده تفسير مرجّح مش مؤكد على الجهاز: لو لسه فيه crash، جرّب `persist.voltekeeper.audiofix.only voip-tx` (بيستورد مسار المايك بس، ومفيش output بيتفتح وقت الإقلاع).

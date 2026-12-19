@@ -25,6 +25,24 @@ function isbt(n,    l) {
     l = tolower(n)
     return (l ~ /bluetooth|a2dp|sco|hearing|le_audio|le audio|ble_|^bt[ _]|[ _]bt[ _]|[ _]bt$/)
 }
+# BASE is policy format 7.0: list attributes (samplingRates, channelMasks, flags) are SPACE separated.
+# _sec is format 1.0: comma / pipe separated. Copying its text verbatim into a 7.0 file gives the
+# parser garbage ("8000,16000,..." as one number) and audioserver aborted in AudioStreamOut::open.
+function fixattr(s, a,    out, p, rest, q, v) {
+    out = ""
+    while ((p = index(s, " " a "=\"")) > 0) {
+        out = out substr(s, 1, p + length(a) + 2)
+        rest = substr(s, p + length(a) + 3); q = index(rest, "\"")
+        v = substr(rest, 1, q - 1); gsub(/[,|]+/, " ", v); gsub(/ +/, " ", v)
+        out = out v "\""; s = substr(rest, q + 1)
+    }
+    return out s
+}
+function v7fix(s) {
+    if (!v7) return s
+    s = fixattr(s, "samplingRates"); s = fixattr(s, "channelMasks"); s = fixattr(s, "flags")
+    return s
+}
 function wanted(n) { return (only == "" || tolower(n) ~ only) }
 function known(n) { return ((n in amix) || (n in adev) || (n in newname)) }
 function bfinish(    n) {
@@ -88,6 +106,7 @@ BEGIN {
 # ---------------- pass 1: what does BASE already have ----------------
 NR == FNR {
     line = $0
+    if (line ~ /<audioPolicyConfiguration[ \t]/ && attr(line, "version") ~ /^7/) v7 = 1
     if (line ~ /<module[ \t]/) { ain = (attr(line, "name") == module); if (ain) found = 1 }
     if (ain) {
         if (acol) { abuf = abuf " " line; if (line ~ /\/>/ || line ~ /<\/route>/) { aroute[norm(abuf)] = 1; acol = 0 } }
@@ -118,8 +137,8 @@ FNR == 1 { prep(); ain = 0 }
                 augdone[s] = 1; ext_route++
             }
         }
-        if ($0 ~ /<\/mixPorts>/)         { for (i = 1; i <= nnm; i++) { print "            " bmix[newmix[i]]; add_mix++ } }
-        else if ($0 ~ /<\/devicePorts>/) { for (i = 1; i <= nnd; i++) { print "            " bdev[newdev[i]]; add_dev++ } }
+        if ($0 ~ /<\/mixPorts>/)         { for (i = 1; i <= nnm; i++) { print "            " v7fix(bmix[newmix[i]]); add_mix++ } }
+        else if ($0 ~ /<\/devicePorts>/) { for (i = 1; i <= nnd; i++) { print "            " v7fix(bdev[newdev[i]]); add_dev++ } }
         else if ($0 ~ /<\/routes>/)      { for (i = 1; i <= nnr; i++) { print "            " newroute[i]; add_route++ } }
     }
     if ($0 ~ /<\/module>/) ain = 0
@@ -127,7 +146,7 @@ FNR == 1 { prep(); ain = 0 }
 }
 
 END {
-    printf "module_found=%d\nadded_mix=%d\nadded_dev=%d\nadded_route=%d\nextended_route=%d\n", found, add_mix, add_dev, add_route, ext_route > sumfile
+    printf "base_v7=%d\nmodule_found=%d\nadded_mix=%d\nadded_dev=%d\nadded_route=%d\nextended_route=%d\n", v7, found, add_mix, add_dev, add_route, ext_route > sumfile
     for (n in amix) if ((n in bflags) && aflags[n] != bflags[n]) printf "changed_flags=%s base[%s] sec[%s]\n", n, aflags[n], bflags[n] > sumfile
     close(sumfile)
 }

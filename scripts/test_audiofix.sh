@@ -23,4 +23,7 @@ grep -q '^added_mix=2' "$T/sum2" && grep -q '^added_dev=0' "$T/sum2" || { echo "
 grep -qE 'USB Device|FM Tuner|Telephony|compressed-offload' "$T/m2.xml" && { echo "FAIL: non-VoIP ports leaked (A05s)"; exit 1; }
 grep -q 'sink="voip-tx"' "$T/m2.xml" || { echo "FAIL: A05s voip-tx route missing"; exit 1; }
 python3 -c "import xml.dom.minidom; xml.dom.minidom.parse('$T/m2.xml')" || { echo "FAIL: A05s merged XML invalid"; exit 1; }
+# regression (v1.3.3): base is format 7.0 -> imported lists must be SPACE separated, never comma/pipe
+grep -qE 'samplingRates="[0-9]+,' "$T/m2.xml" && { echo "FAIL: comma-separated samplingRates in a 7.0 policy (audioserver abort)"; exit 1; }
+grep -q 'samplingRates="8000 16000 32000 48000"' "$T/m2.xml" || { echo "FAIL: voip-rx/tx rates not converted"; exit 1; }
 echo "audiofix merge test OK"
