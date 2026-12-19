@@ -127,3 +127,13 @@ su -c 'resetprop -p persist.voltekeeper.audiofix off; sh /data/adb/modules/volte
   ووقتها `report` بيجمّع الملفين والفرق عشان نكتب تعديل مخصوص.
 - لو الصدى مصدره مسار مش في السياسة (مثلًا تأثير AEC في `audio_effects.xml`)، الدمج مش هيصلحه — التقرير بيشمل ملفات الـ effects.
 - مكالمات سماعة البلوتوث (SCO) في وضع VoIP مش داخلة في الدمج عن قصد، عشان نحمي البلوتوث.
+
+### تحديث v1.3.2 (بعد تقرير جهاز A05s)
+- التقرير أثبت إن فرق `_sec` الحقيقي كبير (11 mixPort و10 devicePort و8 routes). المحاولة الأولى استوردت **كل حاجة**
+  (USB وFM وTelephony وcompressed-offload…) وفشل فحص السلامة فرجّع.
+- الصدى بيتحل بمسارين بس: `voip-rx` (AUDIO_OUTPUT_FLAG_VOIP_RX) و`voip-tx` (AUDIO_INPUT_FLAG_VOIP_TX)؛ الـ HAL بيدخل بيهم
+  في usecase الـ VoIP. فالإصدار ده **بيستورد بس الأسماء اللي فيها `voip`** + routes اللازمة (3 routes اتوسّعت + route للـ voip-tx).
+  `persist.voltekeeper.audiofix.only` بيغيّر الفلتر (الافتراضي `voip`).
+- `_sec` بيضم ملف البلوتوث الخاص بسامسونج (`bluetooth_audio_policy_configuration.xml` + a2dpsink) وبيعلن `halVersion="2.0"` للـ primary
+  (الافتراضي 3.0) — ده على الأرجح سبب مشكلة البلوتوث، ومش بنستورده.
+- لو لسه "unhealthy" هتلاقي السبب في اللوج + `fail_logcat.txt` في التقرير.

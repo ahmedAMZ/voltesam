@@ -21,6 +21,8 @@ SEC="$VDIR/audio_policy_configuration_sec.xml"
 BASE="$WORK/base.xml"
 MERGED="$WORK/merged.xml"
 SUM="$WORK/summary.txt"
+# Which NEW ports to import from _sec (regex on lower-case names). Default: only the VoIP paths.
+ONLY=$(getprop persist.voltekeeper.audiofix.only); [ -z "$ONLY" ] && ONLY=voip
 
 log() { echo "$(date +%H:%M:%S) audiofix: $*" >> "$LOG"; [ -t 1 ] && echo "audiofix: $*"; return 0; }
 
@@ -46,14 +48,23 @@ restart_audio() {
   done
 }
 
-# audioserver must survive and the policy must still know the built-in devices
+# audioserver must survive and the policy must still know the built-in devices.
+# Sets WHY so the log says which check failed.
 healthy() {
+  WHY=""
   sleep 10
-  p1=$(pidof audioserver); [ -n "$p1" ] || return 1
+  p1=$(pidof audioserver); [ -n "$p1" ] || { WHY="audioserver not running 10s after restart"; return 1; }
   sleep 10
-  p2=$(pidof audioserver); [ "$p1" = "$p2" ] || return 1
-  dumpsys media.audio_policy 2>/dev/null | grep -qi "speaker" || return 1
+  p2=$(pidof audioserver); [ "$p1" = "$p2" ] || { WHY="audioserver restarted/crashed again ($p1 -> $p2)"; return 1; }
+  dumpsys media.audio_policy > "$WORK/policy_dump.txt" 2>&1
+  [ -s "$WORK/policy_dump.txt" ] || { WHY="dumpsys media.audio_policy returned nothing"; return 1; }
+  grep -qi "speaker" "$WORK/policy_dump.txt" || { WHY="no speaker in policy dump"; return 1; }
   return 0
+}
+
+save_failure_logs() {
+  logcat -d -b all -t 4000 2>/dev/null | grep -iE "audio|APM_|AudioPolicy|AudioFlinger|DEBUG|tombstone|signal|fatal|libc" > "$WORK/fail_logcat.txt"
+  ls -l /data/tombstones 2>/dev/null | tail -n 5 > "$WORK/fail_tombstones.txt"
 }
 
 do_unmount() {
@@ -64,7 +75,7 @@ do_unmount() {
 
 do_merge() {
   [ -n "$AWK" ] || { log "no awk available (Magisk/KSU busybox missing)"; return 1; }
-  $AWK -v bfile="$SEC" -v module=primary -v sumfile="$SUM" \
+  $AWK -v bfile="$SEC" -v module=primary -v only="$ONLY" -v sumfile="$SUM" \
        -f "$MODDIR/audiofix-merge.awk" "$BASE" "$BASE" > "$MERGED" 2> "$WORK/merge.err" || { log "merge failed: $(head -c 200 "$WORK/merge.err")"; return 1; }
   [ -s "$MERGED" ] || { log "merged file is empty"; return 1; }
   # structural sanity: same number of module / mixPorts / routes sections as BASE
@@ -76,7 +87,7 @@ do_merge() {
   return 0
 }
 
-sig() { cksum "$SEC" "$BASE" 2>/dev/null | awk '{print $1}' | tr '\n' '-'; }
+sig() { cksum "$SEC" "$BASE" "$MODDIR/audiofix-merge.awk" 2>/dev/null | awk '{print $1}' | tr '\n' '-'; echo "$ONLY"; }
 
 do_apply() {
   [ -n "$TARGET" ] || { log "no /vendor/etc/audio_policy_configuration.xml found"; return 1; }
@@ -108,7 +119,8 @@ do_apply() {
     log "applied OK (Bluetooth part of the policy is the stock one)"
     return 0
   fi
-  log "audio unhealthy after apply -> rolling back"
+  log "audio unhealthy after apply: $WHY -> rolling back"
+  save_failure_logs
   do_unmount; restart_audio
   echo "$S" > "$WORK/bad"
   return 1
@@ -132,6 +144,7 @@ do_report() {
     cp "$R/audio_policy_configuration.xml" "$BASE"
     do_merge && { cp "$MERGED" "$R/merged_preview.xml"; cp "$SUM" "$R/merge_summary.txt"; diff -u "$BASE" "$MERGED" > "$R/merge.diff" 2>&1; }
   fi
+  cp "$WORK"/fail_logcat.txt "$WORK"/fail_tombstones.txt "$WORK"/policy_dump.txt "$R/" 2>/dev/null
   dumpsys media.audio_policy > "$R/dumpsys_audio_policy.txt" 2>&1
   logcat -d -b main,system -t 1500 2>/dev/null | grep -iE "AudioPolicy|APM_|audioserver|AudioFlinger|AudioEffect|aec|echo" > "$R/logcat_audio.txt"
   OUT=${AUDIOFIX_OUT:-/sdcard/audiofix-report.tgz}

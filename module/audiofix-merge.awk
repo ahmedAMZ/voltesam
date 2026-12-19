@@ -6,6 +6,7 @@
 #   (e.g. the VoIP tx/rx paths that give echo cancellation), and appends new sources to existing routes.
 # - Anything Bluetooth-related (bluetooth, a2dp, sco, hearing aid, ble/le audio) is NEVER imported.
 # - Elements present in both but with different flags are only reported.
+# -v only=REGEX (lower-case) restricts which NEW ports are imported, e.g. only=voip
 # POSIX awk (busybox / mawk / gawk).
 
 function attr(s, a,    p, t) {
@@ -24,6 +25,8 @@ function isbt(n,    l) {
     l = tolower(n)
     return (l ~ /bluetooth|a2dp|sco|hearing|le_audio|le audio|ble_|^bt[ _]|[ _]bt[ _]|[ _]bt$/)
 }
+function wanted(n) { return (only == "" || tolower(n) ~ only) }
+function known(n) { return ((n in amix) || (n in adev) || (n in newname)) }
 function bfinish(    n) {
     if (bkind == "mix")        { n = attr(bbuf, "name");    if (n != "") { bmix[n] = norm(bbuf); border[++nbm] = n; bflags[n] = attr(bbuf, "flags") } }
     else if (bkind == "dev")   { n = attr(bbuf, "tagName"); if (n != "") { bdev[n] = norm(bbuf); bdorder[++nbd] = n } }
@@ -32,15 +35,17 @@ function bfinish(    n) {
 }
 function prep(    i, n, r, s, k, j, p, keep, cnt, parts, a) {
     # new ports (present in SEC primary, absent in BASE primary, not Bluetooth)
-    for (i = 1; i <= nbm; i++) { n = border[i]; if (!(n in amix) && !isbt(n)) { newname[n] = 1; newmix[++nnm] = n } }
-    for (i = 1; i <= nbd; i++) { n = bdorder[i]; if (!(n in adev) && !isbt(n)) { newname[n] = 1; newdev[++nnd] = n } }
+    for (i = 1; i <= nbm; i++) { n = border[i]; if (!(n in amix) && !isbt(n) && wanted(n)) { newname[n] = 1; newmix[++nnm] = n } }
+    for (i = 1; i <= nbd; i++) { n = bdorder[i]; if (!(n in adev) && !isbt(n) && wanted(n)) { newname[n] = 1; newdev[++nnd] = n } }
     for (i = 1; i <= nbr; i++) {
         r = broute[i]; s = attr(r, "sink")
         if (isbt(s)) continue
+        if (!(s in asinglesink) && !known(s)) continue          # sink must exist in BASE or be imported
         k = split(attr(r, "sources"), parts, ","); keep = ""; cnt = 0; usesnew = (s in newname)
         for (j = 1; j <= k; j++) {
             p = trim(parts[j]); if (p == "" || isbt(p)) continue
             if (p in newname) usesnew = 1
+            if (!known(p)) continue                              # never reference a port BASE does not have
             if (s in asinglesink) { if (p in newname) { keep = keep (keep == "" ? "" : ",") p; cnt++ } }   # augment existing route: only brand-new sources
             else { keep = keep (keep == "" ? "" : ",") p; cnt++ }
         }
