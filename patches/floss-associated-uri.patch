@@ -1,0 +1,77 @@
+diff --git a/app/build.gradle b/app/build.gradle
+index 4f19c7e..bd98beb 100644
+--- a/app/build.gradle
++++ b/app/build.gradle
+@@ -12,7 +12,7 @@ android {
+         minSdk 32
+         targetSdk 33
+         versionCode 67
+-        versionName "1.0-vk2"
++        versionName "1.0-vk3"
+ 
+         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+         /*externalNativeBuild {
+diff --git a/app/src/main/java/me/phh/ims/PhhMmTelFeature.kt b/app/src/main/java/me/phh/ims/PhhMmTelFeature.kt
+index 3fd96f0..0b1419d 100644
+--- a/app/src/main/java/me/phh/ims/PhhMmTelFeature.kt
++++ b/app/src/main/java/me/phh/ims/PhhMmTelFeature.kt
+@@ -243,7 +243,15 @@ class PhhMmTelFeature(val slotId: Int) : PhhMmTelFeatureProtected(slotId) {
+             if (currentSip === handler) imsService.getRegistration(slotId).onDeregistered(null)
+         }
+         handler.imsReadyCallback = {
+-            if (currentSip === handler) imsService.getRegistration(slotId).onRegistered(REGISTRATION_TECH_LTE)
++            if (currentSip === handler) {
++                val reg = imsService.getRegistration(slotId)
++                reg.onRegistered(REGISTRATION_TECH_LTE)
++                val uris = handler.getAssociatedUris()
++                if (uris.isNotEmpty()) {
++                    Rlog.d(TAG, "$slotId reporting ${uris.size} associated URIs (${uris.joinToString { it.scheme ?: "?" }})")
++                    reg.onSubscriberAssociatedUriChanged(uris)
++                }
++            }
+         }
+         handler.onSmsReceived = imsSms::onSmsReceived
+         handler.onSmsStatusReportReceived = imsSms::onSmsStatusReportReceived
+diff --git a/app/src/main/java/me/phh/sip/SipHandler.kt b/app/src/main/java/me/phh/sip/SipHandler.kt
+index 22355a0..66fae16 100644
+--- a/app/src/main/java/me/phh/sip/SipHandler.kt
++++ b/app/src/main/java/me/phh/sip/SipHandler.kt
+@@ -123,6 +123,8 @@ class SipHandler(val ctxt: Context, val slotId: Int) {
+     private var contact = ""
+     private var mySip = ""
+     private var myTel = ""
++    @Volatile private var associatedUris: Array<Uri> = emptyArray()
++    fun getAssociatedUris(): Array<Uri> = associatedUris
+ 
+     // too many lateinit, bad separation?
+     lateinit private var localAddr: InetAddress
+@@ -864,14 +866,25 @@ class SipHandler(val ctxt: Context, val slotId: Int) {
+         // RFC 3608: preload Service-Route as is; Path is only meant for the registrar
+         val route = response.headers.getOrDefault("service-route", emptyList())
+ 
+-        val associatedUri =
++        val rawAssociated =
+             response.headers["p-associated-uri"]!!
+                 .flatMap { it.split(",") }
+-                .map { it.trimStart('<').trimEnd('>').split(':') }
+-        val preSip = associatedUri.first { it[0] == "sip" }[1]
++                .mapNotNull { entry ->
++                    val trimmed = entry.trim()
++                    val cleaned = trimmed.substringAfter('<', trimmed).substringBefore('>').trim()
++                    cleaned.ifEmpty { null }
++                }
++        val associatedUri = rawAssociated.map { it.split(':', limit = 2) }
++        val preSip = associatedUri.first { it[0].equals("sip", ignoreCase = true) }[1]
+ 
+         mySip = "sip:" + preSip
+-        myTel = associatedUri.firstOrNull { it[0] == "tel" }?.get(1) ?: preSip.split("@")[0]
++        myTel = associatedUri.firstOrNull { it[0].equals("tel", ignoreCase = true) }?.get(1) ?: preSip.split("@")[0]
++        associatedUris =
++            rawAssociated
++                .filter { it.startsWith("tel:", ignoreCase = true) || it.startsWith("sip:", ignoreCase = true) }
++                .sortedBy { if (it.startsWith("tel:", ignoreCase = true)) 0 else 1 }
++                .map { Uri.parse(it) }
++                .toTypedArray()
+         commonHeaders +=
+             mapOf(
+                 "route" to route,

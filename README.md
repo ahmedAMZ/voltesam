@@ -81,14 +81,20 @@ su -c 'resetprop persist.voltekeeper.level 0'   # مراقبة فقط، من غ�
 ## الترخيص
 Floss IMS مبني على `phhusson/ims` (GPL-2.0)، والملفات الجاهزة في `prebuilt/` منه. كود VoLTE Keeper حر.
 
-## v1.2.0 — تحويل المكالمة للشبكة العادية لو الشبكة ما ردتش (Floss المعدّل)
+## v1.4.2 — إصلاح صيغة `tel:` URI + تمرير رقم الشريحة (`P-Associated-URI`) وإزالة باتش الـ 8 ثواني
 
-- المشكلة: لما الرقم اللي بتكلمه مفيهوش VoLTE، الشبكة كانت بتستلم الـ INVITE ومبترجعش أي رد (حتى 100 Trying)، فالمكالمة بتفضل "جاري الاتصال".
-- الحل: الـ workflow بيبني Floss IMS v67 من الكود المصدري (`clangsdorff/ims` على commit ثابت) ويطبّق عليه `patches/floss-invite-timeout.patch`: لو مفيش أي رد على الـ INVITE خلال 8 ثواني، يبعت CANCEL ويبلّغ Android بـ `CODE_LOCAL_CALL_CS_RETRY_REQUIRED` فالمكالمة تتعمل تلقائيًا على الشبكة العادية (CS).
+- `patches/floss-rfc3966-tel-uri.patch`:
+  - ينضّف الرقم باستخدام `PhoneNumberUtils.stripSeparators(phoneNumber).trim()`.
+  - للأرقام الدولية اللي بتبدأ بـ `+` يبعت `tel:$dial` من غير `phone-context` (وفق RFC 3966 §5.1.5).
+  - للأرقام المحلية يبعت `tel:$dial;phone-context=ims.mnc$mnc.mcc$mcc.3gppnetwork.org`.
+- `patches/floss-associated-uri.patch`:
+  - يستخرج الـ URIs (`tel:` ثم `sip:`) من هيدر `P-Associated-URI` في رد `REGISTER 200 OK` (مع تنظيف المسافات والأقواس `< >`).
+  - يبلّغ نظام Android بها بعد `onRegistered(REGISTRATION_TECH_LTE)` عن طريق `ImsRegistrationImplBase.onSubscriberAssociatedUriChanged(uris)` حتى يتعرف النظام على رقم الشريحة من IMS.
+- رقم إصدار Floss المعدّل: `1.0-vk3`.
+- تم حذف باتش `patches/floss-invite-timeout.patch` (مهلة الـ 8 ثواني والتحويل التلقائي إلى 3G/CS).
 - التوقيع بمفتاح platform الاختباري (نفس مفتاح بناء Floss الأصلي).
 - لو بناء النسخة المعدّلة فشل لأي سبب، الـ workflow بيرجع تلقائيًا لـ v67 الجاهز من غير تعديل (المديول بيتبني في كل الأحوال) — شوف سطر `falling back` في لوج الخطوة "Pick the Floss IMS files".
 - اختيار المصدر من تشغيل الـ workflow يدويًا: `patched` (الافتراضي) / `latest` / `bundled`.
-- ملاحظة صريحة: ده بيعالج التعليق، مش سبب صمت الشبكة نفسه، ولسه ماتجربش على الجهاز.
 
 ## إصلاح صدى الصوت (audiofix) — v1.4.0
 

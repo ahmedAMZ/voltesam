@@ -1,0 +1,32 @@
+diff --git a/app/build.gradle b/app/build.gradle
+index 5eef3cf..4f19c7e 100644
+--- a/app/build.gradle
++++ b/app/build.gradle
+@@ -12,7 +12,7 @@ android {
+         minSdk 32
+         targetSdk 33
+         versionCode 67
+-        versionName "1.0"
++        versionName "1.0-vk2"
+ 
+         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+         /*externalNativeBuild {
+diff --git a/app/src/main/java/me/phh/sip/SipHandler.kt b/app/src/main/java/me/phh/sip/SipHandler.kt
+index ec0eb29..22355a0 100644
+--- a/app/src/main/java/me/phh/sip/SipHandler.kt
++++ b/app/src/main/java/me/phh/sip/SipHandler.kt
+@@ -1437,7 +1437,13 @@ a=des:qos optional remote sendrecv
+ a=sendrecv
+                        """.trim().sdpLines()
+ 
+-            val to = "tel:$phoneNumber;phone-context=ims.mnc$mnc.mcc$mcc.3gppnetwork.org"
++            // RFC 3966 5.1.5: global numbers (+...) must not carry phone-context; some IMS cores silently drop them
++            val dial = (PhoneNumberUtils.stripSeparators(phoneNumber) ?: phoneNumber).trim()
++            val to = if (dial.startsWith("+")) {
++                "tel:$dial"
++            } else {
++                "tel:$dial;phone-context=ims.mnc$mnc.mcc$mcc.3gppnetwork.org"
++            }
+             val sipInstance = "<urn:gsma:imei:${imei.substring(0, 8)}-${imei.substring(8, 14)}-0>"
+             val local =
+                 if(socket.gLocalAddr() is Inet6Address)

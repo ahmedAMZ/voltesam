@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Builds Floss IMS v67 from source with patches/floss-invite-timeout.patch applied and prints
+# Builds Floss IMS v67 from source with patches/floss-rfc3966-tel-uri.patch and
+# patches/floss-associated-uri.patch applied and prints
 # (stdout, last line) a directory holding the module's `system/` tree with the patched FlossIms.apk.
 # Any failure -> exit 1 (the caller falls back to the bundled, unpatched v67).
 set -euo pipefail
@@ -32,9 +33,14 @@ git submodule update --init --recursive --quiet >&2
 
 [ -z "${FIX_NDK:-}" ] || sed -i "s/ndkVersion \".*\"/ndkVersion \"$FIX_NDK\"/" app/build.gradle
 
-log "applying the patch"
-git apply --check "$ROOT/patches/floss-invite-timeout.patch" >&2
-git apply "$ROOT/patches/floss-invite-timeout.patch" >&2
+for p in \
+  "$ROOT/patches/floss-rfc3966-tel-uri.patch" \
+  "$ROOT/patches/floss-associated-uri.patch"
+do
+  log "applying $(basename "$p")"
+  git apply --check "$p" >&2
+  git apply "$p" >&2
+done
 
 echo "sdk.dir=$ANDROID_HOME" > local.properties
 chmod +x gradlew
@@ -81,8 +87,16 @@ log "zipalign + sign with the AOSP test platform key (same key as the stock Flos
 log "sanity checks on the result"
 "$BT/aapt2" dump badging "$W/FlossIms.apk" | grep -q "package: name='com.langsdorff.flossims'" \
   || { log "unexpected package name"; exit 1; }
-unzip -p "$W/FlossIms.apk" 'classes*.dex' | grep -qa "No response to INVITE" \
-  || { log "patch not present in the built dex"; exit 1; }
+"$BT/aapt2" dump badging "$W/FlossIms.apk" | grep -q "versionName='1.0-vk3'" \
+  || { log "unexpected versionName (expected 1.0-vk3)"; exit 1; }
+unzip -p "$W/FlossIms.apk" 'classes*.dex' > "$W/all.dex"
+grep -qa "stripSeparators" "$W/all.dex" \
+  || { log "RFC 3966 patch not present in the built dex"; exit 1; }
+grep -qa "onSubscriberAssociatedUriChanged" "$W/all.dex" \
+  || { log "P-Associated-URI patch not present in the built dex"; exit 1; }
+if grep -qa "No response to INVITE" "$W/all.dex"; then
+  log "old INVITE timeout patch unexpectedly present in the built dex"; exit 1
+fi
 unzip -l "$W/FlossIms.apk" | grep -q "librnnoise_jni.so" || { log "rnnoise lib missing"; exit 1; }
 
 cd "$ROOT"
