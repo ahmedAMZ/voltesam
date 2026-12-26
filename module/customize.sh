@@ -25,7 +25,7 @@ set_perm_recursive "$MODPATH" 0 0 0755 0644
 set_perm "$MODPATH/service.sh" 0 0 0755
 set_perm "$MODPATH/audiofix.sh" 0 0 0755
 if [ -f /vendor/etc/audio_policy_configuration_sec.xml ]; then
-  ui_print "- Samsung _sec audio policy found: echo fix (audiofix) will merge it, Bluetooth stays stock."
+  ui_print "- Samsung _sec audio policy found: echo fix will use it without its Bluetooth module."
   ui_print "  TrebleApp > Samsung > 'Use alternate audio policy' must be OFF."
 else
   ui_print "! No audio_policy_configuration_sec.xml in /vendor/etc: echo fix will only write a report."
