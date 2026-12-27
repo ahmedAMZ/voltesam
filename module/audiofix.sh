@@ -102,6 +102,11 @@ do_boot() {
   n=$(cat "$TRIES" 2>/dev/null); n=${n:-0}
   [ "$n" -lt 2 ] || { log "2 boots without a healthy check: early mount disabled (rm $TRIES to retry)"; return 1; }
   build_policy "$MERGED" || return 1
+  # "0" left by TrebleApp's switch makes phh-prop-handler.sh unmount the policy later in boot and
+  # restart audio (that detaches ViPER4Android). Deleting it keeps the switch off without the trigger.
+  if [ "$(getprop persist.sys.phh.caf.audio_policy)" = "0" ]; then
+    resetprop -p --delete persist.sys.phh.caf.audio_policy && log "cleared persist.sys.phh.caf.audio_policy=0"
+  fi
   echo $((n+1)) > "$TRIES"
   mount_policy || return 1
   touch "$WORK/early"

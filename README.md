@@ -143,3 +143,7 @@ su -c 'logcat -d -b main,radio | grep -iE "PHH SipHandler|PHH MmTelFeature|Iwlan
 ```
 > **ملحوظة لفودافون مصر (60202):** `apn-ims.conf` الحالي `60202|ims|IPV6|IPV6` (مؤكد لـ VoLTE). لو ظهر في لوج `Iwlan` خطأ `INTERNAL_ADDRESS_FAILURE` أو فشل اتصال ePDG، ابعتلي سطور `Iwlan` عشان نضبط بروتوكول/إعدادات IKE الخاصة بها.
 
+## تركيب ملف الصوت وقت الإقلاع (إصلاح ViPER4Android)
+
+الملف بيتركب من `post-fs-data.sh` قبل `audioserver`، من غير restart. ولو `persist.sys.phh.caf.audio_policy=0`
+(أثر خيار TrebleApp) الموديول بيمسحها، لأنها بتخلّي TrebleDroid يشيل الملف أثناء الإقلاع ويحصل restart يفصل ViPER.
