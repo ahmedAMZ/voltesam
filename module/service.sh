@@ -59,13 +59,22 @@ EOF2
   done
 }
 
-# Same idea as the call-fix module v5.4: keep the IMS apps out of Doze/standby (once, at boot).
+# Same idea as the call-fix module v5.4: keep the IMS/IWLAN/QNS apps out of Doze/standby (once, at boot).
 exempt_doze() {
-  for pkg in "$IMS" "$APP"; do cmd deviceidle whitelist +"$pkg" >/dev/null 2>&1; done
+  for pkg in "$IMS" "$APP" com.google.android.iwlan com.android.telephony.qns; do
+    cmd deviceidle whitelist +"$pkg" >/dev/null 2>&1
+  done
+}
+
+log_vowifi_env() {
+  iw=$(pm list packages com.google.android.iwlan 2>/dev/null | grep -q com.google.android.iwlan && echo yes || echo no)
+  qn=$(pm list packages com.android.telephony.qns 2>/dev/null | grep -q com.android.telephony.qns && echo yes || echo no)
+  log "vowifi env: wfc_ovr=$(getprop persist.dbg.wfc_avail_ovr) iwlan=$iw qns=$qn"
 }
 
 log "service started (module $(grep -m1 '^version=' "$MODDIR/module.prop"))"
 exempt_doze
+log_vowifi_env
 pm grant "$APP" android.permission.READ_PHONE_STATE >/dev/null 2>&1
 am start-service "$APP/.KeeperService" >/dev/null 2>&1
 bind_ims

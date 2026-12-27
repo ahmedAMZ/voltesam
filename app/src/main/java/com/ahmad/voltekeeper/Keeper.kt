@@ -5,6 +5,8 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.PersistableBundle
@@ -21,15 +23,17 @@ import android.telephony.ims.RegistrationManager
 import java.util.concurrent.Executor
 
 /**
- * Engine: watches IMS (VoLTE) registration on every active SIM and repairs it, conservatively.
+ * Engine: watches IMS (VoLTE & VoWiFi) registration on every active SIM and repairs it, conservatively.
  *
  * What it does NOT do: it never touches the call path, audio, or the radio HAL.
- * It never acts while a call is in progress, nor in airplane mode, nor without LTE/NR service.
+ * It never acts while a call is in progress, nor offline without LTE/NR/Wi-Fi calling.
  *
  * Levels (system property persist.voltekeeper.level, read on every tick):
  *   0 = observe only (log + status file)
- *   1 = + carrier-config overrides and "VoLTE on" once per SIM
+ *   1 = + carrier-config overrides and VoLTE/VoWiFi on once per SIM
  *   2 = + recovery ladder (default)
+ *
+ * VoWiFi toggle (persist.voltekeeper.wfc, default 1): set to 0 to disable WFC overrides.
  */
 class Keeper private constructor(private val app: Context) {
 
@@ -45,6 +49,10 @@ class Keeper private constructor(private val app: Context) {
         private const val RESTART_LADDER_MS = 900_000L
         private const val MAX_LADDERS = 3
 
+        private const val WFC_MODE_WIFI_PREFERRED = 2
+        private const val EPDG_ADDRESS_PLMN = 1
+        private const val EPDG_ADDRESS_PCO = 2
+
         private val CFG_TRUE = arrayOf(
             "carrier_volte_available_bool",
             "carrier_volte_provisioned_bool",
@@ -55,6 +63,16 @@ class Keeper private constructor(private val app: Context) {
             "carrier_volte_provisioning_required_bool",
             "carrier_ims_gba_required_bool",
             "hide_enhanced_4g_lte_bool"
+        )
+        private val WFC_CFG_TRUE = arrayOf(
+            "carrier_wfc_ims_available_bool",
+            "carrier_wfc_supports_wifi_only_bool",
+            "editable_wfc_mode_bool",
+            "editable_wfc_roaming_mode_bool",
+            "carrier_default_wfc_ims_enabled_bool",
+            "carrier_default_wfc_ims_roaming_enabled_bool",
+            "iwlan.supports_ike_session_multiple_sa_proposals_bool",
+            "iwlan.supports_child_session_multiple_sa_proposals_bool"
         )
 
         @Volatile
@@ -73,6 +91,7 @@ class Keeper private constructor(private val app: Context) {
 
     private class SubState(val subId: Int, val slot: Int) {
         var registered = false
+        var transport = ""
         var cb: RegistrationManager.RegistrationCallback? = null
         var since = SystemClock.elapsedRealtime()
         var rung = 0
@@ -197,6 +216,7 @@ class Keeper private constructor(private val app: Context) {
             for (st in added) {
                 applyConfig(st.subId, "new subscription")
                 enableVolteOnce(st)
+                enableWfcOnce(st)
             }
         }
         writeStatus()
@@ -207,20 +227,22 @@ class Keeper private constructor(private val app: Context) {
     private inner class RegCb(val st: SubState) : RegistrationManager.RegistrationCallback() {
         override fun onRegistered(imsTransportType: Int) {
             st.registered = true
+            st.transport = transportName(imsTransportType)
             st.since = SystemClock.elapsedRealtime()
             st.rung = 0
             st.ladders = 0
-            Klog.i("sub ${st.subId} IMS REGISTERED (transport $imsTransportType)")
+            Klog.i("sub ${st.subId} IMS REGISTERED (${st.transport})")
             writeStatus()
         }
 
         override fun onRegistering(imsTransportType: Int) {
-            Klog.i("sub ${st.subId} IMS registering (transport $imsTransportType)")
+            Klog.i("sub ${st.subId} IMS registering (${transportName(imsTransportType)})")
         }
 
         override fun onUnregistered(info: ImsReasonInfo) {
             val was = st.registered
             st.registered = false
+            st.transport = ""
             if (was) st.since = SystemClock.elapsedRealtime()
             st.lastReason = "code=${info.code} msg=${info.extraMessage}"
             Klog.i("sub ${st.subId} IMS unregistered ${st.lastReason}")
@@ -228,7 +250,7 @@ class Keeper private constructor(private val app: Context) {
         }
 
         override fun onTechnologyChangeFailed(imsTransportType: Int, info: ImsReasonInfo) {
-            Klog.i("sub ${st.subId} IMS technology change failed code=${info.code}")
+            Klog.i("sub ${st.subId} IMS technology change failed (${transportName(imsTransportType)}) code=${info.code}")
         }
     }
 
@@ -293,10 +315,11 @@ class Keeper private constructor(private val app: Context) {
         }
         if (st.rung < 1 && down >= RUNG1_MS) {
             st.rung = 1
-            Klog.i("sub ${st.subId} rung 1: re-apply carrier config + VoLTE setting")
+            Klog.i("sub ${st.subId} rung 1: re-apply carrier config + VoLTE/VoWiFi settings")
             lastCfg.remove(st.subId)
             applyConfig(st.subId)
             enableVolteOnce(st)
+            enableWfcOnce(st)
         } else if (st.rung < 2 && down >= RUNG2_MS) {
             st.rung = 2
             Klog.i("sub ${st.subId} rung 2: toggle the VoLTE setting")
@@ -311,18 +334,22 @@ class Keeper private constructor(private val app: Context) {
     /** True only when a registration failure is really something to fix. */
     private fun eligible(st: SubState): Boolean {
         try {
-            if (Settings.Global.getInt(app.contentResolver, Settings.Global.AIRPLANE_MODE_ON, 0) != 0) {
-                return false
-            }
             val base = app.getSystemService(TelephonyManager::class.java)
             if (base.callState != TelephonyManager.CALL_STATE_IDLE) return false
             val tm = base.createForSubscriptionId(st.subId)
             if (tm.simState != TelephonyManager.SIM_STATE_READY) return false
+
+            val wifiReady = wfcEnabled() && isWifiConnected() && isWfcSettingOn(st.subId)
+            if (Settings.Global.getInt(app.contentResolver, Settings.Global.AIRPLANE_MODE_ON, 0) != 0) {
+                return wifiReady
+            }
+            if (wifiReady) return true
             if (tm.serviceState?.state != ServiceState.STATE_IN_SERVICE) return false
             val dt = tm.dataNetworkType
             return dt == TelephonyManager.NETWORK_TYPE_LTE ||
                 dt == 19 || // LTE_CA (hidden constant)
-                dt == TelephonyManager.NETWORK_TYPE_NR
+                dt == TelephonyManager.NETWORK_TYPE_NR ||
+                dt == 18 // NETWORK_TYPE_IWLAN
         } catch (t: Throwable) {
             return false
         }
@@ -346,11 +373,18 @@ class Keeper private constructor(private val app: Context) {
             val b = PersistableBundle()
             for (k in CFG_TRUE) b.putBoolean(k, true)
             for (k in CFG_FALSE) b.putBoolean(k, false)
+            val wfcOn = wfcEnabled()
+            if (wfcOn) {
+                for (k in WFC_CFG_TRUE) b.putBoolean(k, true)
+                b.putInt("carrier_default_wfc_ims_mode_int", WFC_MODE_WIFI_PREFERRED)
+                b.putInt("carrier_default_wfc_ims_roaming_mode_int", WFC_MODE_WIFI_PREFERRED)
+                b.putIntArray("iwlan.epdg_address_priority_int_array", intArrayOf(EPDG_ADDRESS_PLMN, EPDG_ADDRESS_PCO))
+            }
             val m = CarrierConfigManager::class.java.getMethod(
                 "overrideConfig", Int::class.javaPrimitiveType, PersistableBundle::class.java
             )
             m.invoke(ccm, subId, b)
-            Klog.i("sub $subId carrier config override applied ${if (why.isEmpty()) "" else "($why)"}")
+            Klog.i("sub $subId carrier config override applied (wfc=$wfcOn${if (why.isEmpty()) "" else ", $why"})")
         } catch (t: Throwable) {
             Klog.i("sub $subId carrier config override failed: ${rootCause(t)}")
         }
@@ -377,6 +411,48 @@ class Keeper private constructor(private val app: Context) {
         } catch (t: Throwable) {
             Klog.i("sub ${st.subId} cannot switch VoLTE on: ${rootCause(t)}")
         }
+    }
+
+    /** Turns "Wi-Fi Calling" on once per SIM, and then respects the user's choice. */
+    private fun enableWfcOnce(st: SubState) {
+        if (level() < 1 || !wfcEnabled()) return
+        val key = "wfc_enabled_${st.subId}"
+        val force = prop("persist.voltekeeper.force", "0") == "1"
+        try {
+            if (prefs.getBoolean(key, false) && !force) return
+            val mm = mmTel(st.subId)
+            val on = isWfcSettingOn(st.subId)
+            if (!on) {
+                setVoWiFiSetting(mm, true)
+                Klog.i("sub ${st.subId} VoWiFi setting switched on")
+            }
+            prefs.edit().putBoolean(key, true).apply()
+        } catch (t: Throwable) {
+            Klog.i("sub ${st.subId} cannot switch VoWiFi on: ${rootCause(t)}")
+        }
+    }
+
+    private fun isWfcSettingOn(subId: Int): Boolean = try {
+        val mm = mmTel(subId)
+        val m = mm.javaClass.getMethod("isVoWiFiSettingEnabled")
+        (m.invoke(mm) as? Boolean) ?: false
+    } catch (t: Throwable) {
+        false
+    }
+
+    private fun setVoWiFiSetting(mm: ImsMmTelManager, enabled: Boolean) {
+        val m = mm.javaClass.getMethod("setVoWiFiSettingEnabled", Boolean::class.javaPrimitiveType)
+        m.invoke(mm, enabled)
+    }
+
+    private fun isWifiConnected(): Boolean = try {
+        val cm = app.getSystemService(ConnectivityManager::class.java)
+        val net = cm?.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(net) ?: return false
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    } catch (t: Throwable) {
+        false
     }
 
     private fun toggleVolte(st: SubState) {
@@ -428,6 +504,14 @@ class Keeper private constructor(private val app: Context) {
 
     private fun level(): Int = prop("persist.voltekeeper.level", "2").toIntOrNull() ?: 2
 
+    private fun wfcEnabled(): Boolean = prop("persist.voltekeeper.wfc", "1") != "0"
+
+    private fun transportName(type: Int): String = when (type) {
+        1 -> "WWAN"
+        2 -> "WLAN"
+        else -> "type=$type"
+    }
+
     private fun prop(key: String, def: String): String {
         return try {
             val c = Class.forName("android.os.SystemProperties")
@@ -447,11 +531,16 @@ class Keeper private constructor(private val app: Context) {
     private fun writeStatus() {
         try {
             val sb = StringBuilder()
-            sb.append("level=").append(level()).append('\n')
+            sb.append("level=").append(level()).append(" wfc=").append(wfcEnabled()).append('\n')
             for (st in subs.values) {
                 val ageS = (SystemClock.elapsedRealtime() - st.since) / 1000
+                val state = if (st.registered) {
+                    if (st.transport.isNotEmpty()) "REGISTERED(${st.transport})" else "REGISTERED"
+                } else {
+                    "NOT-REGISTERED"
+                }
                 sb.append("sub ").append(st.subId).append(" slot ").append(st.slot)
-                    .append(if (st.registered) " REGISTERED" else " NOT-REGISTERED")
+                    .append(' ').append(state)
                     .append(" for ").append(ageS).append("s")
                     .append(" rung=").append(st.rung)
                     .append(" ladders=").append(st.ladders)

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Prints (stdout, last line) the directory that contains the FlossIms module's `system/` tree.
-# FLOSS_SOURCE=patched (default)  -> Floss v67 built from source with RFC 3966 tel URI + P-Associated-URI patches;
+# FLOSS_SOURCE=patched (default)  -> Floss v67 built from source with RFC 3966 tel URI + P-Associated-URI + VoWiFi/IWLAN patches;
 #                                    on any failure falls back to the bundled v67
 # FLOSS_SOURCE=latest              -> newest release of clangsdorff/ims, only if it passes check_floss.py
 # FLOSS_SOURCE=bundled            -> prebuilt/flossims-v67 (also the fallback on any problem)

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Builds Floss IMS v67 from source with patches/floss-rfc3966-tel-uri.patch and
-# patches/floss-associated-uri.patch applied and prints
+# Builds Floss IMS v67 from source with patches/floss-rfc3966-tel-uri.patch,
+# patches/floss-associated-uri.patch, and patches/floss-vowifi-iwlan.patch applied and prints
 # (stdout, last line) a directory holding the module's `system/` tree with the patched FlossIms.apk.
 # Any failure -> exit 1 (the caller falls back to the bundled, unpatched v67).
 set -euo pipefail
@@ -35,7 +35,8 @@ git submodule update --init --recursive --quiet >&2
 
 for p in \
   "$ROOT/patches/floss-rfc3966-tel-uri.patch" \
-  "$ROOT/patches/floss-associated-uri.patch"
+  "$ROOT/patches/floss-associated-uri.patch" \
+  "$ROOT/patches/floss-vowifi-iwlan.patch"
 do
   log "applying $(basename "$p")"
   git apply --check "$p" >&2
@@ -87,13 +88,17 @@ log "zipalign + sign with the AOSP test platform key (same key as the stock Flos
 log "sanity checks on the result"
 "$BT/aapt2" dump badging "$W/FlossIms.apk" | grep -q "package: name='com.langsdorff.flossims'" \
   || { log "unexpected package name"; exit 1; }
-"$BT/aapt2" dump badging "$W/FlossIms.apk" | grep -q "versionName='1.0-vk3'" \
-  || { log "unexpected versionName (expected 1.0-vk3)"; exit 1; }
+"$BT/aapt2" dump badging "$W/FlossIms.apk" | grep -q "versionName='1.0-vk4'" \
+  || { log "unexpected versionName (expected 1.0-vk4)"; exit 1; }
 unzip -p "$W/FlossIms.apk" 'classes*.dex' > "$W/all.dex"
 grep -qa "stripSeparators" "$W/all.dex" \
   || { log "RFC 3966 patch not present in the built dex"; exit 1; }
 grep -qa "onSubscriberAssociatedUriChanged" "$W/all.dex" \
   || { log "P-Associated-URI patch not present in the built dex"; exit 1; }
+grep -qa "IEEE-802.11" "$W/all.dex" \
+  || { log "VoWiFi IWLAN PANI patch not present in the built dex"; exit 1; }
+grep -qa "iwlanCapabilities" "$W/all.dex" \
+  || { log "VoWiFi IWLAN capability patch not present in the built dex"; exit 1; }
 if grep -qa "No response to INVITE" "$W/all.dex"; then
   log "old INVITE timeout patch unexpectedly present in the built dex"; exit 1
 fi

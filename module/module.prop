@@ -1,6 +1,6 @@
 id=voltekeeper
 name=VoLTE Keeper (Floss IMS + watchdog)
-version=v1.0.0
-versionCode=1
+version=v1.4.3
+versionCode=10
 author=Ahmad
-description=VoLTE on GSI/Treble: Floss IMS engine as a priv-app + hidden watchdog app that keeps IMS registered. No app icon.
+description=VoLTE & VoWiFi on GSI/Treble: patched Floss IMS engine as a priv-app + hidden watchdog app that keeps IMS registered. No app icon.

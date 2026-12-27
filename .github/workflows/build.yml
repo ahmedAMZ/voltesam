@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       flossims:
-        description: "Floss IMS source: patched (v67 built from source + RFC 3966 tel URI + P-Associated-URI), latest (newest clangsdorff/ims release) or bundled (v67 as shipped)"
+        description: "Floss IMS source: patched (v67 built from source + RFC 3966 tel URI + P-Associated-URI + VoWiFi/IWLAN), latest (newest clangsdorff/ims release) or bundled (v67 as shipped)"
         type: choice
         options: [patched, latest, bundled]
         default: patched

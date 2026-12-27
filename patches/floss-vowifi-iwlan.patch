@@ -1,0 +1,221 @@
+diff --git a/app/build.gradle b/app/build.gradle
+index bd98beb..e43cbea 100644
+--- a/app/build.gradle
++++ b/app/build.gradle
+@@ -12,7 +12,7 @@ android {
+         minSdk 32
+         targetSdk 33
+         versionCode 67
+-        versionName "1.0-vk3"
++        versionName "1.0-vk4"
+ 
+         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+         /*externalNativeBuild {
+diff --git a/app/src/main/java/me/phh/ims/PhhMmTelFeature.kt b/app/src/main/java/me/phh/ims/PhhMmTelFeature.kt
+index 0b1419d..f6bd3f5 100644
+--- a/app/src/main/java/me/phh/ims/PhhMmTelFeature.kt
++++ b/app/src/main/java/me/phh/ims/PhhMmTelFeature.kt
+@@ -245,7 +245,9 @@ class PhhMmTelFeature(val slotId: Int) : PhhMmTelFeatureProtected(slotId) {
+         handler.imsReadyCallback = {
+             if (currentSip === handler) {
+                 val reg = imsService.getRegistration(slotId)
+-                reg.onRegistered(REGISTRATION_TECH_LTE)
++                val tech = handler.registrationTech
++                Rlog.d(TAG, "$slotId IMS registered with tech=${if (tech == REGISTRATION_TECH_IWLAN) "IWLAN" else "LTE"}")
++                reg.onRegistered(tech)
+                 val uris = handler.getAssociatedUris()
+                 if (uris.isNotEmpty()) {
+                     Rlog.d(TAG, "$slotId reporting ${uris.size} associated URIs (${uris.joinToString { it.scheme ?: "?" }})")
+diff --git a/app/src/main/java/me/phh/ims/PhhMmTelFeatureProtected.java b/app/src/main/java/me/phh/ims/PhhMmTelFeatureProtected.java
+index a2f12c9..2cdc870 100644
+--- a/app/src/main/java/me/phh/ims/PhhMmTelFeatureProtected.java
++++ b/app/src/main/java/me/phh/ims/PhhMmTelFeatureProtected.java
+@@ -15,7 +15,8 @@ import java.util.List;
+ public class PhhMmTelFeatureProtected extends MmTelFeature {
+ 	private final static String TAG = "Phh MmTelFeatureProtected";
+ 	private int slotId;
+-	private int capabilities;
++	private int lteCapabilities;
++	private int iwlanCapabilities;
+ 	// Capabilities the active backend can actually serve
+ 	protected volatile int capabilityMask =
+ 		MmTelCapabilities.CAPABILITY_TYPE_VOICE |
+@@ -26,9 +27,11 @@ public class PhhMmTelFeatureProtected extends MmTelFeature {
+ 		// Android will automatically remove capabilities if
+ 		// something is missing, so setting too many should not
+ 		// cause errors
+-		this.capabilities =
++		int defaults =
+ 			MmTelCapabilities.CAPABILITY_TYPE_VOICE |
+ 			MmTelCapabilities.CAPABILITY_TYPE_SMS;
++		this.lteCapabilities = defaults;
++		this.iwlanCapabilities = defaults;
+ 	}
+ 
+ 	public void changeEnabledCapabilities(CapabilityChangeRequest capabilityChangeRequest,
+@@ -39,10 +42,13 @@ public class PhhMmTelFeatureProtected extends MmTelFeature {
+ 			capabilityChangeRequest.getCapabilitiesToEnable();
+ 		toEnable.forEach((pair) -> {
+ 			int cap = pair.getCapability();
+-			Rlog.d(TAG, "Adding " + cap + " to " + pair.getRadioTech());
+-			onCapabilityRequested(cap, pair.getRadioTech(), true);
+-			if(pair.getRadioTech() == ImsRegistrationImplBase.REGISTRATION_TECH_LTE) {
+-				this.capabilities |= cap;
++			int tech = pair.getRadioTech();
++			Rlog.d(TAG, "Adding " + cap + " to " + tech);
++			onCapabilityRequested(cap, tech, true);
++			if(tech == ImsRegistrationImplBase.REGISTRATION_TECH_LTE) {
++				this.lteCapabilities |= cap;
++			} else if(tech == ImsRegistrationImplBase.REGISTRATION_TECH_IWLAN) {
++				this.iwlanCapabilities |= cap;
+ 			}
+ 		});
+ 
+@@ -50,16 +56,20 @@ public class PhhMmTelFeatureProtected extends MmTelFeature {
+ 			capabilityChangeRequest.getCapabilitiesToDisable();
+ 		toDisable.forEach((pair) -> {
+ 			int cap = pair.getCapability();
+-			Rlog.d(TAG, "Removing " + cap + " to " + pair.getRadioTech());
+-			onCapabilityRequested(cap, pair.getRadioTech(), false);
+-			if(pair.getRadioTech() == ImsRegistrationImplBase.REGISTRATION_TECH_LTE) {
+-				this.capabilities &= ~cap;
++			int tech = pair.getRadioTech();
++			Rlog.d(TAG, "Removing " + cap + " from " + tech);
++			onCapabilityRequested(cap, tech, false);
++			if(tech == ImsRegistrationImplBase.REGISTRATION_TECH_LTE) {
++				this.lteCapabilities &= ~cap;
++			} else if(tech == ImsRegistrationImplBase.REGISTRATION_TECH_IWLAN) {
++				this.iwlanCapabilities &= ~cap;
+ 			}
+ 		});
+-		Rlog.d(TAG, "Final capabilities: " + this.capabilities);
++		int merged = (this.lteCapabilities | this.iwlanCapabilities) & capabilityMask;
++		Rlog.d(TAG, "Final capabilities: lte=" + this.lteCapabilities + " iwlan=" + this.iwlanCapabilities + " merged=" + merged);
+ 
+ 		MmTelFeature.MmTelCapabilities capabilities = new MmTelFeature.MmTelCapabilities();
+-		capabilities.addCapabilities(this.capabilities & capabilityMask);
++		capabilities.addCapabilities(merged);
+ 		notifyCapabilitiesStatusChanged(capabilities);
+ 	}
+ 
+diff --git a/app/src/main/java/me/phh/sip/SipHandler.kt b/app/src/main/java/me/phh/sip/SipHandler.kt
+index 66fae16..f779648 100644
+--- a/app/src/main/java/me/phh/sip/SipHandler.kt
++++ b/app/src/main/java/me/phh/sip/SipHandler.kt
+@@ -18,6 +18,8 @@ import android.telephony.Rlog
+ import android.telephony.SmsManager
+ import android.telephony.SubscriptionManager
+ import android.telephony.TelephonyManager
++import android.telephony.ims.stub.ImsRegistrationImplBase.REGISTRATION_TECH_IWLAN
++import android.telephony.ims.stub.ImsRegistrationImplBase.REGISTRATION_TECH_LTE
+ import android.telephony.imsmedia.*
+ import kotlinx.coroutines.CoroutineScope
+ import kotlinx.coroutines.Dispatchers
+@@ -140,6 +142,38 @@ class SipHandler(val ctxt: Context, val slotId: Int) {
+ 
+     lateinit private var network: Network
+     @Volatile private var imsNetwork: Network? = null
++    @Volatile var registrationTech: Int = REGISTRATION_TECH_LTE
++        private set
++
++    private fun registrationTechName(tech: Int): String =
++        if (tech == REGISTRATION_TECH_IWLAN) "IWLAN" else "LTE"
++
++    private fun detectRegistrationTech(lp: LinkProperties, net: Network?): Int {
++        val iface = lp.interfaceName ?: ""
++        if (iface.startsWith("ipsec", ignoreCase = true)) {
++            return REGISTRATION_TECH_IWLAN
++        }
++        val caps = if (net != null) {
++            try { connectivityManager.getNetworkCapabilities(net) } catch (_: Throwable) { null }
++        } else {
++            null
++        }
++        return if (caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true) {
++            REGISTRATION_TECH_IWLAN
++        } else {
++            REGISTRATION_TECH_LTE
++        }
++    }
++
++    private fun pickLocalAddr(lp: LinkProperties, peer: InetAddress): InetAddress {
++        val addrs = lp.linkAddresses
++            .map { it.address }
++            .filter { !it.isAnyLocalAddress && !it.isLoopbackAddress }
++            .sortedBy { if (it is Inet6Address) 0 else 1 }
++        return addrs.firstOrNull { (it is Inet6Address) == (peer is Inet6Address) }
++            ?: addrs.firstOrNull()
++            ?: lp.linkAddresses.map { it.address }.first()
++    }
+ 
+     lateinit private var plainSocket: SipConnection
+     lateinit private var socket: SipConnection
+@@ -431,20 +465,18 @@ class SipHandler(val ctxt: Context, val slotId: Int) {
+             val t = try { InetAddress.getByName("ims.mnc${mnc}.mcc${mcc}.pub.3gppnetwork.org") } catch(t: Throwable) { null }
+             val t2 = try { InetAddress.getByName("ims.mnc${mnc}.mcc${mcc}.3gppnetwork.org") } catch(t: Throwable) { null }
+             Rlog.d(TAG, "Resolved $t and $t2")
+-            //imsFailureCallback?.invoke()
+-            //abandonnedBecauseOfNoPcscf = true
+-            //return
+-            // For annoying broken Vince's RIL that can't report Pcscf
+-            InetAddress.getByName("2001:4c48:400:100::2") //,/2001:4c48:400::3:2
++            // Prefer 3GPP DNS discovery over the legacy hardcoded fallback when RIL omits P-CSCF
++            t ?: t2 ?: InetAddress.getByName("2001:4c48:400:100::2") //,/2001:4c48:400::3:2
+         }
+ 
+         commonHeaders -= "security-verify"
+         registerHeaders -= "security-verify"
+ 
+-        localAddr = lp.linkAddresses.map { it.address }.sortedBy { if(it is Inet6Address) 0 else 1 }.first()
++        registrationTech = detectRegistrationTech(lp, network)
++        localAddr = pickLocalAddr(lp, pcscf)
+         pcscfAddr = pcscf
+ 
+-        Rlog.w(TAG, "Connecting with address $localAddr to $pcscfAddr")
++        Rlog.w(TAG, "Connecting over ${registrationTechName(registrationTech)} (iface=${lp.interfaceName}) with address $localAddr to $pcscfAddr")
+ 
+         val clientSpiC = ipSecManager.allocateSecurityParameterIndex(localAddr)
+         val clientSpiS = ipSecManager.allocateSecurityParameterIndex(localAddr, clientSpiC.spi + 1)
+@@ -691,8 +723,31 @@ class SipHandler(val ctxt: Context, val slotId: Int) {
+                     Rlog.d(TAG, "IMS network link properties changed $linkProperties")
+                     val pcscfs = linkProperties!!.javaClass.getMethod("getPcscfServers").invoke(linkProperties) as List<*>
+                     Rlog.d(TAG, "Got pcscfs $pcscfs")
+-                    if(pcscfs.isNotEmpty() && abandonnedBecauseOfNoPcscf) {
++                    if (pcscfs.isNotEmpty() && abandonnedBecauseOfNoPcscf) {
+                         scheduleConnect(0)
++                        return
++                    }
++                    if (!imsReady || !this@SipHandler::network.isInitialized || network != _network) return
++                    val newTech = detectRegistrationTech(linkProperties, _network)
++                    val newPcscf = pcscfs.filterIsInstance<InetAddress>()
++                        .sortedBy { if (it is Inet6Address) 0 else 1 }
++                        .firstOrNull()
++                    val newLocal = if (linkProperties.linkAddresses.isNotEmpty()) {
++                        val peer = newPcscf ?: if (this@SipHandler::pcscfAddr.isInitialized) pcscfAddr else null
++                        if (peer != null) pickLocalAddr(linkProperties, peer) else null
++                    } else null
++                    val techChanged = newTech != registrationTech
++                    val localChanged = newLocal != null && this@SipHandler::localAddr.isInitialized && newLocal != localAddr
++                    val pcscfChanged = newPcscf != null && this@SipHandler::pcscfAddr.isInitialized && newPcscf != pcscfAddr
++                    if (techChanged || localChanged || pcscfChanged) {
++                        if (activeCallId != null) {
++                            Rlog.w(TAG, "Deferring IMS link change during active call: tech=${registrationTechName(registrationTech)}->${registrationTechName(newTech)} iface=${linkProperties.interfaceName}")
++                            return
++                        }
++                        val reason = "IMS link changed tech=${registrationTechName(registrationTech)}->${registrationTechName(newTech)} " +
++                            "localChanged=$localChanged pcscfChanged=$pcscfChanged iface=${linkProperties.interfaceName}"
++                        registrationTech = newTech
++                        requestReregister(reason)
+                     }
+                 }
+ 
+@@ -756,6 +811,9 @@ class SipHandler(val ctxt: Context, val slotId: Int) {
+ 
+     @SuppressLint("MissingPermission")
+     private fun accessNetworkInfo(): SipHeadersMap {
++        if (registrationTech == REGISTRATION_TECH_IWLAN) {
++            return mapOf("p-access-network-info" to listOf("IEEE-802.11"))
++        }
+         val cells = try {
+             telephonyManager.allCellInfo
+         } catch (e: SecurityException) {

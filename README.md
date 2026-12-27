@@ -112,3 +112,34 @@ su -c 'resetprop -p persist.voltekeeper.audiofix off; sh /data/adb/modules/volte
 ```
 
 **لسه ما اتجربش على الجهاز.**
+
+## v1.4.3 — إضافة دعم VoWiFi (Wi-Fi Calling / IWLAN)
+
+بناءً على اللوج المرفق، روم PixelOS 16 GSI فيه فعلاً `com.google.android.iwlan` و`com.android.telephony.qns` و`persist.dbg.wfc_avail_ovr=1`، لكن مسار `transportType=WLAN` كان واقف على `NOT_REG_SEARCHING` و`mIsIwlanPreferred=false`، بالإضافة إن Floss IMS v67 كان بيثبّت التسجيل على `LTE` فقط.
+
+- `patches/floss-vowifi-iwlan.patch` (إصدار Floss المعدّل: **`1.0-vk4`**):
+  - `PhhMmTelFeatureProtected.java`: يفصل صلاحيات `LTE` عن `IWLAN` (`lteCapabilities` و`iwlanCapabilities`) بدل ما يمسح `VOICE` عند التحويل لـ Wi-Fi.
+  - `SipHandler.kt`:
+    - يكتشف تلقائياً إذا كان اتصال IMS على `IWLAN` (إنترفيس `ipsec*` أو `TRANSPORT_WIFI`) أو `LTE`.
+    - يختار `localAddr` بنفس عائلة IP بتاعة `P-CSCF` (IPv4/IPv6) مع تجاهل العناوين غير الصالحة.
+    - يبعت `P-Access-Network-Info: IEEE-802.11` وقت التسجيل والمكالمات على `IWLAN`.
+    - يعيد التسجيل تلقائياً في `onLinkPropertiesChanged` عند التحويل بين `LTE` و`IWLAN` (ويؤجلها لو فيه مكالمة شغالة).
+    - يفضّل 3GPP DNS fallback على العنوان الثابت القديم لو الـ P-CSCF مفقود.
+  - `PhhMmTelFeature.kt`: يبلّغ النظام بالتقنية الفعلية (`REGISTRATION_TECH_IWLAN` أو `REGISTRATION_TECH_LTE`).
+- **VoLTE Keeper (`Keeper.kt` v1.4.3)**:
+  - يضيف مفاتيح CarrierConfig الخاصة بـ VoWiFi وIWLAN (`carrier_wfc_ims_available_bool`, `carrier_wfc_supports_wifi_only_bool`, `editable_wfc_mode_bool`, `editable_wfc_roaming_mode_bool`, `carrier_default_wfc_ims_enabled_bool`, `carrier_default_wfc_ims_mode_int=2`, `iwlan.epdg_address_priority_int_array=[1,2]`, `iwlan.supports_ike_session_multiple_sa_proposals_bool`, `iwlan.supports_child_session_multiple_sa_proposals_bool`).
+  - يشغّل خيار Wi-Fi Calling مرة واحدة لكل شريحة (ويحترم اختيارك بعدها). لإيقاف تعديلات VoWiFi: `resetprop persist.voltekeeper.wfc 0`.
+  - يعرض نوع التسجيل في `status.txt` واللوج (`REGISTERED(WLAN)` أو `REGISTERED(WWAN)`).
+  - يسمح للواتش دوج بالعمل على Wi-Fi (حتى في وضع الطيران) لو VoWiFi مفعّل.
+- `module/system.prop`: يضيف `persist.dbg.wfc_avail_ovr=1`.
+- `module/service.sh`: يستثني `com.google.android.iwlan` و`com.android.telephony.qns` من Doze ويسجل حالتهم في `voltekeeper.log`.
+
+**أوامر الفحص بعد التثبيت والريبوت:**
+```
+su -c 'cat /data/local/tmp/voltekeeper.log'
+su -c 'cat /data/user_de/0/com.ahmad.voltekeeper/files/status.txt'
+su -c 'dumpsys telephony.registry | grep -iE "transportType=WLAN|mIsIwlanPreferred"'
+su -c 'logcat -d -b main,radio | grep -iE "PHH SipHandler|PHH MmTelFeature|Iwlan|Qns|VolteKeeper" | tail -n 100'
+```
+> **ملحوظة لفودافون مصر (60202):** `apn-ims.conf` الحالي `60202|ims|IPV6|IPV6` (مؤكد لـ VoLTE). لو ظهر في لوج `Iwlan` خطأ `INTERNAL_ADDRESS_FAILURE` أو فشل اتصال ePDG، ابعتلي سطور `Iwlan` عشان نضبط بروتوكول/إعدادات IKE الخاصة بها.
+
