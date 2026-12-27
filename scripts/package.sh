@@ -21,7 +21,7 @@ mkdir -p "$OUT/system/priv-app/VolteKeeper"
 cp "$APK" "$OUT/system/priv-app/VolteKeeper/VolteKeeper.apk"
 
 sed -i "s/^version=.*/version=v${VER}/; s/^versionCode=.*/versionCode=${CODE}/" "$OUT/module.prop"
-chmod 755 "$OUT/service.sh" "$OUT/customize.sh" "$OUT/audiofix.sh"
+chmod 755 "$OUT/service.sh" "$OUT/customize.sh" "$OUT/audiofix.sh" "$OUT/post-fs-data.sh"
 
 ZIP="build/VolteKeeper-v${VER}.zip"
 rm -f "$ZIP"

@@ -24,6 +24,8 @@ done
 set_perm_recursive "$MODPATH" 0 0 0755 0644
 set_perm "$MODPATH/service.sh" 0 0 0755
 set_perm "$MODPATH/audiofix.sh" 0 0 0755
+set_perm "$MODPATH/post-fs-data.sh" 0 0 0755
+rm -f /data/adb/voltekeeper/audiofix/tries
 if [ -f /vendor/etc/audio_policy_configuration_sec.xml ]; then
   ui_print "- Samsung _sec audio policy found: echo fix will use it without its Bluetooth module."
   ui_print "  TrebleApp > Samsung > 'Use alternate audio policy' must be OFF."

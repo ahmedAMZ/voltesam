@@ -18,6 +18,7 @@ LOG=${AUDIOFIX_LOG:-/data/local/tmp/voltekeeper.log}
 SEC="$VDIR/audio_policy_configuration_sec.xml"
 MERGED="$WORK/sec_nobt.xml"
 SUM="$WORK/summary.txt"
+TRIES="$WORK/tries"
 
 log() { echo "$(date +%H:%M:%S) audiofix: $*" >> "$LOG"; [ -t 1 ] && echo "audiofix: $*"; return 0; }
 
@@ -87,6 +88,51 @@ build_policy() {
 
 sig() { cat "$SEC" "$MODDIR/audiofix.sh" 2>/dev/null | cksum; }
 
+# Runs from post-fs-data.sh, BEFORE audioserver starts: mounting here needs no audio restart
+# (a restart at runtime breaks effect modules such as ViPER4Android).
+# TRIES counts boots that were never confirmed healthy; after 2 the fix stays off (no boot loop).
+do_boot() {
+  rm -f "$WORK/mounted" "$WORK/early"
+  mode=$(getprop persist.voltekeeper.audiofix)
+  [ -z "$mode" ] || [ "$mode" = "apply" ] || return 0
+  [ -n "$TARGET" ] && [ -f "$SEC" ] || return 0
+  case "$(getprop persist.sys.phh.caf.audio_policy)" in 1|true) return 2 ;; esac
+  is_mounted "$TARGET" && return 2
+  [ -f "$WORK/bad" ] && [ "$(cat "$WORK/bad")" = "$(sig)" ] && return 1
+  n=$(cat "$TRIES" 2>/dev/null); n=${n:-0}
+  [ "$n" -lt 2 ] || { log "2 boots without a healthy check: early mount disabled (rm $TRIES to retry)"; return 1; }
+  build_policy "$MERGED" || return 1
+  echo $((n+1)) > "$TRIES"
+  mount_policy || return 1
+  touch "$WORK/early"
+  log "mounted at boot (no audio restart)"
+}
+
+# After boot: confirm the early mount, or roll it back.
+verify_boot() {
+  if ! is_mounted "$TARGET"; then
+    log "boot mount was removed by the system; applying now (restarts audio). persist.sys.phh.caf.audio_policy=$(getprop persist.sys.phh.caf.audio_policy)"
+    rm -f "$WORK/early" "$WORK/mounted" "$TRIES"
+    do_apply; return
+  fi
+  if healthy; then
+    rm -f "$TRIES"; log "boot mount is healthy"; return 0
+  fi
+  log "audio unhealthy after boot mount: $WHY -> rolling back"
+  save_failure_logs
+  do_unmount; restart_audio
+  sig > "$WORK/bad"; rm -f "$TRIES" "$WORK/early"
+  return 1
+}
+
+mount_policy() {
+  ctx=$(ls -Z "$TARGET" 2>/dev/null | cut -d' ' -f1)
+  [ -n "$ctx" ] && chcon "$ctx" "$MERGED" 2>/dev/null
+  chmod 644 "$MERGED"
+  mount -o bind "$MERGED" "$TARGET" || { log "bind mount failed"; return 1; }
+  touch "$WORK/mounted"
+}
+
 do_apply() {
   [ -n "$TARGET" ] || { log "no /vendor/etc/audio_policy_configuration.xml found"; return 1; }
   [ -f "$SEC" ] || { log "vendor has no audio_policy_configuration_sec.xml: cannot apply (use report)"; return 1; }
@@ -105,11 +151,7 @@ do_apply() {
   build_policy "$MERGED" || return 1
   log "built: $(tr '\n' ' ' < "$SUM")"
 
-  ctx=$(ls -Z "$TARGET" 2>/dev/null | cut -d' ' -f1)
-  [ -n "$ctx" ] && chcon "$ctx" "$MERGED" 2>/dev/null
-  chmod 644 "$MERGED"
-  mount -o bind "$MERGED" "$TARGET" || { log "bind mount failed"; return 1; }
-  touch "$WORK/mounted"
+  mount_policy || return 1
   restart_audio
   if healthy; then
     log "applied OK (Samsung policy without its Bluetooth module)"
@@ -146,6 +188,7 @@ do_report() {
 
 case "$1" in
   apply)  do_apply ;;
+  boot)   do_boot ;;
   build)  build_policy "$MERGED" ;;   # used by scripts/test_audiofix.sh
   revert) [ -n "$TARGET" ] && { do_unmount; restart_audio; log "reverted"; } ;;
   report) do_report ;;
@@ -159,7 +202,7 @@ case "$1" in
     case "$mode" in
       off) exit 0 ;;
       report) [ -f "$WORK/reported" ] || { do_report; touch "$WORK/reported"; } ;;
-      *) do_apply; rc=$?; [ $rc -eq 1 ] && { do_report; } ;;
+      *) if [ -f "$WORK/early" ]; then verify_boot; else do_apply; fi; rc=$?; [ $rc -eq 1 ] && { do_report; } ;;
     esac ;;
   *) echo "usage: $0 apply|revert|status|report|auto" ;;
 esac
