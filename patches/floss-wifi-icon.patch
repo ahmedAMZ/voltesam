@@ -1,0 +1,42 @@
+diff --git a/app/build.gradle b/app/build.gradle
+index 5d71d8a..5fdb63e 100644
+--- a/app/build.gradle
++++ b/app/build.gradle
+@@ -12,7 +12,7 @@ android {
+         minSdk 32
+         targetSdk 33
+         versionCode 67
+-        versionName "1.0-vk9"
++        versionName "1.0-vk10"
+ 
+         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+         /*externalNativeBuild {
+diff --git a/app/src/main/java/me/phh/ims/PhhMmTelFeature.kt b/app/src/main/java/me/phh/ims/PhhMmTelFeature.kt
+index f1509cc..c5628ee 100644
+--- a/app/src/main/java/me/phh/ims/PhhMmTelFeature.kt
++++ b/app/src/main/java/me/phh/ims/PhhMmTelFeature.kt
+@@ -53,8 +53,16 @@ class PhhMmTelFeature(val slotId: Int) : PhhMmTelFeatureProtected(slotId) {
+         // if we leave ims to the radio...
+         return ImsCallProfile(callSessionType, callType)
+     }
++    // The dialer shows the Wi-Fi mark only when the call says it runs on IWLAN
++    private fun setCallNetworkType(profile: ImsCallProfile, tech: Int) {
++        profile.setCallExtraInt("android.telephony.ims.extra.CALL_NETWORK_TYPE",
++            if (tech == REGISTRATION_TECH_IWLAN) android.telephony.TelephonyManager.NETWORK_TYPE_IWLAN
++            else android.telephony.TelephonyManager.NETWORK_TYPE_LTE)
++    }
++
+     private fun withAudioQuality(profile: ImsCallProfile, wideband: Boolean): ImsCallProfile {
+         val media = profile.mediaProfile
++        setCallNetworkType(profile, sipHandler.registrationTech)
+         return ImsCallProfile(profile.serviceType, profile.callType, profile.callExtras,
+             ImsStreamMediaProfile(
+                 if (wideband) ImsStreamMediaProfile.AUDIO_QUALITY_AMR_WB
+@@ -302,6 +310,7 @@ class PhhMmTelFeature(val slotId: Int) : PhhMmTelFeatureProtected(slotId) {
+                 ))
+ 
+             outgoingState = State.IDLE
++            setCallNetworkType(callProfile, handler.registrationTech)
+             callProfile.setCallExtra(ImsCallProfile.EXTRA_OI, from)
+             callProfile.setCallExtra(ImsCallProfile.EXTRA_DISPLAY_TEXT, from)
+             callProfile.setCallExtraInt(ImsCallProfile.EXTRA_OIR,

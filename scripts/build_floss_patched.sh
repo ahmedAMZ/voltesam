@@ -59,6 +59,12 @@ if [ -f "$AMRWB" ]; then
 else
   EXPECTED_VERSION="1.0-vk7"
 fi
+# Wi-Fi mark on calls over IWLAN (builds on the AMR-WB patch)
+if [ -f "$AMRWB" ]; then
+  log "applying floss-wifi-icon.patch"
+  git apply "$ROOT/patches/floss-wifi-icon.patch" >&2
+  EXPECTED_VERSION="1.0-vk10"
+fi
 
 echo "sdk.dir=$ANDROID_HOME" > local.properties
 chmod +x gradlew
