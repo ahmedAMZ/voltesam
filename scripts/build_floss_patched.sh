@@ -42,6 +42,16 @@ do
   git apply --check "$p" >&2
   git apply "$p" >&2
 done
+# HD voice (AMR-WB) is optional: delete this patch file to build without it
+AMRWB="$ROOT/patches/floss-amr-wb.patch"
+if [ -f "$AMRWB" ]; then
+  log "applying $(basename "$AMRWB")"
+  git apply --check "$AMRWB" >&2
+  git apply "$AMRWB" >&2
+  EXPECTED_VERSION="1.0-vk6"
+else
+  EXPECTED_VERSION="1.0-vk5"
+fi
 
 echo "sdk.dir=$ANDROID_HOME" > local.properties
 chmod +x gradlew
@@ -88,8 +98,8 @@ log "zipalign + sign with the AOSP test platform key (same key as the stock Flos
 log "sanity checks on the result"
 "$BT/aapt2" dump badging "$W/FlossIms.apk" | grep -q "package: name='com.langsdorff.flossims'" \
   || { log "unexpected package name"; exit 1; }
-"$BT/aapt2" dump badging "$W/FlossIms.apk" | grep -q "versionName='1.0-vk4'" \
-  || { log "unexpected versionName (expected 1.0-vk4)"; exit 1; }
+"$BT/aapt2" dump badging "$W/FlossIms.apk" | grep -q "versionName='$EXPECTED_VERSION'" \
+  || { log "unexpected versionName (expected $EXPECTED_VERSION)"; exit 1; }
 unzip -p "$W/FlossIms.apk" 'classes*.dex' > "$W/all.dex"
 grep -qa "stripSeparators" "$W/all.dex" \
   || { log "RFC 3966 patch not present in the built dex"; exit 1; }
@@ -99,6 +109,9 @@ grep -qa "IEEE-802.11" "$W/all.dex" \
   || { log "VoWiFi IWLAN PANI patch not present in the built dex"; exit 1; }
 grep -qa "iwlanCapabilities" "$W/all.dex" \
   || { log "VoWiFi IWLAN capability patch not present in the built dex"; exit 1; }
+if [ -f "$AMRWB" ] && ! grep -qa "audio/amr-wb" "$W/all.dex"; then
+  log "AMR-WB patch not present in the built dex"; exit 1
+fi
 if grep -qa "No response to INVITE" "$W/all.dex"; then
   log "old INVITE timeout patch unexpectedly present in the built dex"; exit 1
 fi

@@ -1,0 +1,543 @@
+diff --git a/app/build.gradle b/app/build.gradle
+index 671fccc..5585c76 100644
+--- a/app/build.gradle
++++ b/app/build.gradle
+@@ -12,7 +12,7 @@ android {
+         minSdk 32
+         targetSdk 33
+         versionCode 67
+-        versionName "1.0-vk5"
++        versionName "1.0-vk6"
+ 
+         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+         /*externalNativeBuild {
+diff --git a/app/src/main/java/me/phh/ims/PhhMmTelFeature.kt b/app/src/main/java/me/phh/ims/PhhMmTelFeature.kt
+index f6bd3f5..30d6c44 100644
+--- a/app/src/main/java/me/phh/ims/PhhMmTelFeature.kt
++++ b/app/src/main/java/me/phh/ims/PhhMmTelFeature.kt
+@@ -53,6 +53,16 @@ class PhhMmTelFeature(val slotId: Int) : PhhMmTelFeatureProtected(slotId) {
+         // if we leave ims to the radio...
+         return ImsCallProfile(callSessionType, callType)
+     }
++    private fun withAudioQuality(profile: ImsCallProfile, wideband: Boolean): ImsCallProfile {
++        val media = profile.mediaProfile
++        return ImsCallProfile(profile.serviceType, profile.callType, profile.callExtras,
++            ImsStreamMediaProfile(
++                if (wideband) ImsStreamMediaProfile.AUDIO_QUALITY_AMR_WB
++                else ImsStreamMediaProfile.AUDIO_QUALITY_AMR,
++                media.audioDirection, media.videoQuality, media.videoDirection, media.rttMode,
++            ))
++    }
++
+     override fun createCallSession(profile: ImsCallProfile): ImsCallSessionImplBase {
+         Rlog.d(TAG, "$slotId createCallSession")
+         return object: ImsCallSessionImplBase() {
+@@ -67,6 +77,11 @@ class PhhMmTelFeature(val slotId: Int) : PhhMmTelFeatureProtected(slotId) {
+                 return mCallProfile
+             }
+ 
++            // Telephony reads the HD flag from the local profile
++            override fun getLocalCallProfile(): ImsCallProfile {
++                return mCallProfile
++            }
++
+             override fun close() {
+                 Rlog.d(TAG, "Closing call")
+             }
+@@ -87,7 +102,8 @@ class PhhMmTelFeature(val slotId: Int) : PhhMmTelFeatureProtected(slotId) {
+                 sipHandler.onOutgoingCallProgress = { statusCode, localRingback ->
+                     if (statusCode in 180..189) {
+                         if (outgoingState == State.INITIATED) outgoingState = State.ESTABLISHING
+-                        val media = profile.mediaProfile
++                        mCallProfile = withAudioQuality(mCallProfile, sipHandler.isWidebandCall())
++                        val media = mCallProfile.mediaProfile
+                         // The framework plays its own ringback only while the audio direction is inactive
+                         callListener?.callSessionProgressing(ImsStreamMediaProfile(
+                             media.audioQuality,
+@@ -99,7 +115,8 @@ class PhhMmTelFeature(val slotId: Int) : PhhMmTelFeatureProtected(slotId) {
+                         ))
+                     } else if (statusCode == 200) {
+                         outgoingState = State.ESTABLISHED
+-                        callListener?.callSessionInitiated(profile)
++                        mCallProfile = withAudioQuality(mCallProfile, sipHandler.isWidebandCall())
++                        callListener?.callSessionInitiated(mCallProfile)
+                     }
+                 }
+                 sipHandler.call(callee)
+@@ -262,7 +279,8 @@ class PhhMmTelFeature(val slotId: Int) : PhhMmTelFeatureProtected(slotId) {
+             val callProfile = ImsCallProfile(ImsCallProfile.SERVICE_TYPE_NORMAL, ImsCallProfile.CALL_TYPE_VOICE,
+                 Bundle(),
+                 ImsStreamMediaProfile(
+-                    ImsStreamMediaProfile.AUDIO_QUALITY_EVS_FB,
++                    if (extras["wideband"] == "true") ImsStreamMediaProfile.AUDIO_QUALITY_AMR_WB
++                    else ImsStreamMediaProfile.AUDIO_QUALITY_AMR,
+                     ImsStreamMediaProfile.DIRECTION_SEND_RECEIVE,
+                     ImsStreamMediaProfile.VIDEO_QUALITY_NONE,
+                     ImsStreamMediaProfile.DIRECTION_INACTIVE,
+diff --git a/app/src/main/java/me/phh/sip/AmrWb.kt b/app/src/main/java/me/phh/sip/AmrWb.kt
+new file mode 100644
+index 0000000..a262810
+--- /dev/null
++++ b/app/src/main/java/me/phh/sip/AmrWb.kt
+@@ -0,0 +1,88 @@
++package me.phh.sip
++
++/** AMR-WB, bandwidth-efficient RTP payload (RFC 4867) <-> MediaCodec storage frames */
++object AmrWb {
++    private val frameBits = intArrayOf(132, 177, 253, 285, 317, 365, 397, 461, 477)
++    private val bitRates = intArrayOf(6600, 8850, 12650, 14250, 15850, 18250, 19850, 23050, 23850)
++    private const val SID = 9
++    private const val NO_DATA = 15
++
++    /** 12.65 kbps, unless the negotiated mode-set does not contain it */
++    fun mode(fmtp: String): Int {
++        val set = Regex("mode-set=([0-9,]+)").find(fmtp)?.groupValues?.get(1)
++            ?.split(",")?.mapNotNull { it.toIntOrNull() }?.filter { it in 0..8 }.orEmpty()
++        return if (set.isEmpty() || 2 in set) 2 else set.maxOf { it }
++    }
++
++    fun bitRate(mode: Int): Int = bitRates[mode]
++
++    /** Only the variant implemented here: no octet alignment, CRC, sorting or interleaving */
++    fun supported(fmtp: String): Boolean =
++        listOf("octet-align=1", "crc=1", "robust-sorting=1", "interleaving").none { it in fmtp }
++
++    private fun bits(ft: Int): Int? = when (ft) {
++        in 0..8 -> frameBits[ft]
++        SID -> 40
++        14, NO_DATA -> 0
++        else -> null
++    }
++
++    /** Size of a storage frame, header byte included */
++    fun storageSize(header: Byte): Int? = bits((header.toInt() shr 3) and 0xf)?.let { 1 + (it + 7) / 8 }
++
++    /** Sent while waiting for the answer: CMR=15, F=0, FT=15, Q=1 */
++    fun noData(): ByteArray = byteArrayOf(0xf7.toByte(), 0xc0.toByte())
++
++    /** One storage frame to one RTP payload, CMR=15 (no preference) */
++    fun pack(frame: ByteArray, offset: Int): ByteArray {
++        val header = frame[offset].toInt()
++        val ft = (header shr 3) and 0xf
++        val n = bits(ft)!!
++        val out = ByteArray((10 + n + 7) / 8)
++        var pos = 0
++        fun put(bit: Int) {
++            if (bit != 0) out[pos / 8] = (out[pos / 8].toInt() or (0x80 shr (pos % 8))).toByte()
++            pos++
++        }
++        for (i in 3 downTo 0) put((NO_DATA shr i) and 1)
++        put(0) // F
++        for (i in 3 downTo 0) put((ft shr i) and 1)
++        put((header shr 2) and 1) // Q
++        for (i in 0 until n) put((frame[offset + 1 + i / 8].toInt() shr (7 - i % 8)) and 1)
++        return out
++    }
++
++    /** RTP payload to storage frames. Speech frames only, anything malformed is dropped */
++    fun unpack(buf: ByteArray, offset: Int, length: Int): List<ByteArray> {
++        var pos = 0
++        val total = length * 8
++        fun get(count: Int): Int {
++            var v = 0
++            repeat(count) {
++                v = (v shl 1) or ((buf[offset + pos / 8].toInt() shr (7 - pos % 8)) and 1)
++                pos++
++            }
++            return v
++        }
++        if (total < 10) return emptyList()
++        get(4) // CMR, we stay on our own mode
++        val toc = mutableListOf<Pair<Int, Int>>()
++        do {
++            if (pos + 6 > total) return emptyList()
++            val more = get(1)
++            toc.add(get(4) to get(1))
++        } while (more == 1)
++        val frames = mutableListOf<ByteArray>()
++        for ((ft, q) in toc) {
++            val n = bits(ft) ?: return emptyList()
++            if (pos + n > total) break
++            val frame = ByteArray(1 + (n + 7) / 8)
++            frame[0] = ((ft shl 3) or (q shl 2)).toByte()
++            for (i in 0 until n) {
++                if (get(1) != 0) frame[1 + i / 8] = (frame[1 + i / 8].toInt() or (0x80 shr (i % 8))).toByte()
++            }
++            if (ft <= 8) frames.add(frame)
++        }
++        return frames
++    }
++}
+diff --git a/app/src/main/java/me/phh/sip/SipHandler.kt b/app/src/main/java/me/phh/sip/SipHandler.kt
+index 05643b4..b72f640 100644
+--- a/app/src/main/java/me/phh/sip/SipHandler.kt
++++ b/app/src/main/java/me/phh/sip/SipHandler.kt
+@@ -1056,12 +1056,12 @@ m=audio ${call.rtpSocket.localPort} RTP/AVP ${allTracks.joinToString(" ")}
+ b=AS:38
+ b=RS:0
+ b=RR:0
+-a=rtpmap:${call.amrTrack} AMR/8000/1
+-a=rtpmap:${call.dtmfTrack} telephone-event/8000
+-a=${call.amrTrackDesc}
++a=rtpmap:${call.amrTrack} ${if (call.wbFmtp != null) "AMR-WB/16000/1" else "AMR/8000/1"}
++a=rtpmap:${call.dtmfTrack} telephone-event/${call.dtmfRate}
++a=${call.wbFmtp ?: call.amrTrackDesc}
+ a=ptime:20
+ a=maxptime:240
+-a=${call.dtmfTrackDesc}
++a=${if (call.wbFmtp != null) "fmtp:${call.dtmfTrack} 0-15" else call.dtmfTrackDesc}
+ a=curr:qos local sendrecv
+ a=curr:qos remote sendrecv
+ a=des:qos mandatory local sendrecv
+@@ -1081,6 +1081,8 @@ a=sendrecv
+             rtpSocket = call.rtpSocket,
+             sdp = request.body,
+             hasEarlyMedia = call.hasEarlyMedia,
++            wbFmtp = call.wbFmtp,
++            dtmfRate = call.dtmfRate,
+             )
+ 
+         val reply =
+@@ -1163,8 +1165,13 @@ a=sendrecv
+         val hasEarlyMedia: Boolean,
+         val imsMediaSession: ImsMediaSession? = null,
+         val remoteTarget: String? = null,
++        // fmtp line of the negotiated AMR-WB track, null on an AMR narrowband call
++        val wbFmtp: String? = null,
++        val dtmfRate: Int = 8000,
+     )
+ 
++    fun isWidebandCall(): Boolean = currentCall?.wbFmtp != null
++
+     // RFC 3261 12.1.2: a UAC builds the dialog route set from Record-Route in reverse order
+     private fun uacRouteSet(resp: SipResponse): SipHeadersMap =
+         mapOf("route" to resp.headers.getOrDefault("record-route", emptyList())
+@@ -1185,7 +1192,7 @@ a=sendrecv
+             var encoder: MediaCodec? = null
+             var audioRecord: AudioRecord? = null
+             try {
+-                encoder = MediaCodec.createEncoderByType("audio/3gpp")
++                encoder = MediaCodec.createEncoderByType(if (call.wbFmtp != null) "audio/amr-wb" else "audio/3gpp")
+                 encodeCall(call, encoder) { audioRecord = it }
+             } catch (e: Exception) {
+                 if (!callStopped.get()) Rlog.e(TAG, "Encode thread failed", e)
+@@ -1200,13 +1207,17 @@ a=sendrecv
+     private fun encodeCall(call: Call, encoder: MediaCodec, onRecord: (AudioRecord) -> Unit) {
+         var sequenceNumber = 0
+ 
+-        val mediaFormat = MediaFormat.createAudioFormat("audio/3gpp", 8000, 1)
+-        mediaFormat.setInteger(MediaFormat.KEY_BIT_RATE, 12200)
++        val wideband = call.wbFmtp != null
++        val sampleRate = if (wideband) 16000 else 8000
++        val samplesPerFrame = sampleRate / 50
++        val mediaFormat = MediaFormat.createAudioFormat(if (wideband) "audio/amr-wb" else "audio/3gpp", sampleRate, 1)
++        mediaFormat.setInteger(MediaFormat.KEY_BIT_RATE,
++            call.wbFmtp?.let { AmrWb.bitRate(AmrWb.mode(it)) } ?: 12200)
+         encoder.configure(mediaFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+         encoder.start()
+ 
+         while(!callStarted.get() && !callStopped.get()) {
+-            val timestamp = sequenceNumber * 160
++            val timestamp = sequenceNumber * samplesPerFrame
+             Thread.sleep(20)
+             val rtpHeader = listOf(
+                 // RTP
+@@ -1218,7 +1229,9 @@ a=sendrecv
+             )
+             val amrNothing = listOf(0x77, 0xc0) // CMR = 12.2kbps, F=0, FT=15=No TX/No RX, Q=1
+ 
+-            val buf = (rtpHeader + amrNothing).map { it.toUByte() }.toUByteArray().toByteArray()
++            val header = rtpHeader.map { it.toUByte() }.toUByteArray().toByteArray()
++            val buf = header + if (wideband) AmrWb.noData()
++                else amrNothing.map { it.toUByte() }.toUByteArray().toByteArray()
+ 
+             val dgramPacket =
+                 DatagramPacket(buf, buf.size, call.rtpRemoteAddr, call.rtpRemotePort)
+@@ -1233,16 +1246,16 @@ a=sendrecv
+         // MODE_IN_COMMUNICATION; g_call_state=1 stops it. Other HALs ignore the key.
+         ctxt.getSystemService(AudioManager::class.java).setParameters("g_call_state=1")
+ 
+-        val minBufferSize = AudioRecord.getMinBufferSize(8000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+-        val audioRecord = AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, 8000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, minBufferSize)
++        val minBufferSize = AudioRecord.getMinBufferSize(sampleRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
++        val audioRecord = AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, sampleRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, minBufferSize)
+         onRecord(audioRecord)
+ 
+         audioRecord.startRecording()
+ 
+         var firstPacket = true
+ 
+-        // Whole 20 ms AMR frames of 160 samples
+-        val frameBytes = 320
++        // Whole 20 ms frames of 16 bit samples
++        val frameBytes = samplesPerFrame * 2
+         val bufferSize = (minBufferSize + frameBytes - 1) / frameBytes * frameBytes
+         val buffer = ByteArray(bufferSize)
+         val outBufInfo = MediaCodec.BufferInfo()
+@@ -1277,7 +1290,23 @@ a=sendrecv
+                 encoder.releaseOutputBuffer(outBufIdx, false)
+ 
+                 var bufPos = 0
+-                while(bufPos < outBufInfo.size) {
++                while(wideband && bufPos < outBufInfo.size) {
++                    val frameSize = AmrWb.storageSize(encoderData[bufPos]) ?: break
++                    if (bufPos + frameSize > outBufInfo.size) break
++                    val timestamp = sequenceNumber * samplesPerFrame
++                    val header = listOf(
++                        0x80, ( if(firstPacket) 0x80 else 0 ) or call.amrTrack,
++                        (sequenceNumber shr 8), (sequenceNumber and 0xff),
++                        (timestamp shr 24), ((timestamp shr 16) and 0xff), ((timestamp shr 8) and 0xff), (timestamp and 0xff),
++                        0x03, 0x00, 0xd2, 0x00,
++                    ).map { it.toUByte() }.toUByteArray().toByteArray()
++                    firstPacket = false
++                    val buf = header + AmrWb.pack(encoderData, bufPos)
++                    call.rtpSocket.send(DatagramPacket(buf, buf.size, call.rtpRemoteAddr, call.rtpRemotePort))
++                    sequenceNumber++
++                    bufPos += frameSize
++                }
++                while(!wideband && bufPos < outBufInfo.size) {
+                     val frameSize = 32 // Read from encoderData[0]
+ 
+                     // Every 20ms, at 8kHz, we have 160 samples
+@@ -1499,7 +1528,10 @@ a=sendrecv
+             val amrTrackDesc = "fmtp:97 mode-change-capability=2;octet-align=0;max-red=0"
+             val dtmfTrack = 100
+             val dtmfTrackDesc = "fmtp:100 0-15"
+-            val allTracks = listOf(amrTrack,dtmfTrack).sorted()
++            val wbTrack = 96
++            val wbDtmfTrack = 101
++            // Order is preference
++            val allTracks = listOf(wbTrack, amrTrack, wbDtmfTrack, dtmfTrack)
+ 
+             val ipType = if(localAddr is Inet6Address) "IP6" else "IP4"
+ 
+@@ -1518,8 +1550,12 @@ b=RS:0
+ b=RR:0
+ a=ptime:20
+ a=maxptime:240
++a=rtpmap:$wbTrack AMR-WB/16000/1
+ a=rtpmap:$amrTrack AMR/8000/1
++a=rtpmap:$wbDtmfTrack telephone-event/16000
+ a=rtpmap:$dtmfTrack telephone-event/8000
++a=fmtp:$wbTrack mode-change-capability=2;octet-align=0;max-red=0
++a=fmtp:$wbDtmfTrack 0-15
+ a=fmtp:$amrTrack mode-change-capability=2;octet-align=0;max-red=0
+ a=fmtp:$dtmfTrack 0-15
+ a=curr:qos local none
+@@ -1667,12 +1703,33 @@ a=sendrecv
+                 }
+                 val rtpRemotePort = sdpElement("m")!!.split(" ")[1]
+                 val rtpRemoteAddr = InetAddress.getByName(sdpElement("c")!!.split(" ")[2])
++                // The answer decides the codec, payload numbers may differ from the offer
++                val answered = sdpElement("m")!!.split(" ").drop(3)
++                fun answeredTrack(codec: String): Int? = answered.firstOrNull { pt ->
++                    respSdp.any { it.startsWith("a=rtpmap:$pt $codec", ignoreCase = true) }
++                }?.toIntOrNull()
++                fun answeredFmtp(pt: Int): String =
++                    respSdp.firstOrNull { it.startsWith("a=fmtp:$pt ") }?.substring(2) ?: "fmtp:$pt octet-align=0"
++
++                val nbAnswer = answeredTrack("AMR/8000")
++                val wbAnswer = answeredTrack("AMR-WB/16000")?.takeIf {
++                    AmrWb.supported(answeredFmtp(it)) &&
++                        (nbAnswer == null || answered.indexOf("$it") < answered.indexOf("$nbAnswer"))
++                }
++                val wbDtmf = if (wbAnswer != null) answeredTrack("telephone-event/16000") else null
++
+                 currentCall = Call(
+                     outgoing = true,
+-                    amrTrack = amrTrack,
+-                    amrTrackDesc = amrTrackDesc,
+-                    dtmfTrack = dtmfTrack,
+-                    dtmfTrackDesc = dtmfTrackDesc,
++                    wbFmtp = wbAnswer?.let { answeredFmtp(it) },
++                    dtmfRate = if (wbDtmf != null) 16000 else 8000,
++                    amrTrack = wbAnswer ?: nbAnswer ?: amrTrack,
++                    amrTrackDesc = wbAnswer?.let { "rtpmap:$it AMR-WB/16000/1" }
++                        ?: nbAnswer?.let { "fmtp:$it mode-change-capability=2;octet-align=0;max-red=0" }
++                        ?: amrTrackDesc,
++                    dtmfTrack = wbDtmf ?: answeredTrack("telephone-event/8000") ?: dtmfTrack,
++                    dtmfTrackDesc = wbDtmf?.let { "rtpmap:$it telephone-event/16000" }
++                        ?: answeredTrack("telephone-event/8000")?.let { "fmtp:$it 0-15" }
++                        ?: dtmfTrackDesc,
+                     // Update from/to/call-id based on the response we got to include the remote tag
+                     callHeaders = myHeaders - "require" - "content-type" + ("from" to resp.headers["from"]!!) + ("to" to resp.headers["to"]!!) + ("call-id" to resp.headers["call-id"]!!) + uacRouteSet(resp),
+                     remoteTarget = remoteTarget(resp),
+@@ -1783,7 +1840,11 @@ a=sendrecv
+     }
+ 
+     fun callDecodeThread(waitForAnswer: Boolean = false) {
+-        val rtpSocket = currentCall!!.rtpSocket
++        val call = currentCall!!
++        val rtpSocket = call.rtpSocket
++        val wideband = call.wbFmtp != null
++        val sampleRate = if (wideband) 16000 else 8000
++        val mime = if (wideband) "audio/amr-wb" else "audio/3gpp"
+         // Receiving thread
+         thread(name = "rtp-decode") {
+             var audioTrack: AudioTrack? = null
+@@ -1799,12 +1860,12 @@ a=sendrecv
+                     rtpSocket.soTimeout = 0
+                     if (callStopped.get()) return@thread
+                 }
+-                val minBufferSize = AudioTrack.getMinBufferSize(8000, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
+-                audioTrack = AudioTrack(AudioManager.STREAM_VOICE_CALL, 8000, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT, minBufferSize, AudioTrack.MODE_STREAM)
++                val minBufferSize = AudioTrack.getMinBufferSize(sampleRate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
++                audioTrack = AudioTrack(AudioManager.STREAM_VOICE_CALL, sampleRate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT, minBufferSize, AudioTrack.MODE_STREAM)
+                 audioTrack.play()
+ 
+-                decoder = MediaCodec.createDecoderByType("audio/3gpp")
+-                val mediaFormat = MediaFormat.createAudioFormat("audio/3gpp", 8000, 1)
++                decoder = MediaCodec.createDecoderByType(mime)
++                val mediaFormat = MediaFormat.createAudioFormat(mime, sampleRate, 1)
+                 decoder.configure(mediaFormat, null, null, 0)
+                 decoder.start()
+ 
+@@ -1819,35 +1880,43 @@ a=sendrecv
+                     val pt = dgramBuf[1].toUByte().toInt() and 0x7f
+                     Rlog.d(TAG, "Received RTP data is length ${dgram.length} pt is $pt")
+ 
+-                    val ft = (dgramBuf[13].toUByte().toUInt() shr 7) or ((dgramBuf[12].toUByte().toUInt() and (7).toUInt()) shl 1)
+-                    Rlog.d(TAG, "Received RTP data (expecting AMR) ft is $ft")
+-
+-                    if(ft.toInt() != 7) continue
+-
+-                    // RTP header 12 byte
+-                    // AMR in RTP header 10 bits
+-                    // Packet size 32, FT=7
+-                    val baOs = ByteArrayOutputStream()
+-
+-                    baOs.write( ft.toInt() shl 3)
+-
+-                    var m = 0
+-                    // Warning: we should take good care counting the **bits** of the packet based on FT
+-                    for(i in 13 until dgram.length ) {
+-                        // Take 6 bits left, 2 bits right
+-                        val left = (dgramBuf[i].toUByte().toUInt().toInt() and 0x3f)  shl 2
+-                        val right = (dgramBuf[i + 1 ].toUByte().toUInt().toInt() shr 6) and 0x3
+-                        m++
+-                        baOs.write(left or right)
++                    val frames: ByteArray = if (wideband) {
++                        if (pt != call.amrTrack) continue
++                        val unpacked = AmrWb.unpack(dgramBuf, 12, dgram.length - 12)
++                        if (unpacked.isEmpty()) continue
++                        unpacked.reduce { all, frame -> all + frame }
++                    } else {
++                        val ft = (dgramBuf[13].toUByte().toUInt() shr 7) or ((dgramBuf[12].toUByte().toUInt() and (7).toUInt()) shl 1)
++                        Rlog.d(TAG, "Received RTP data (expecting AMR) ft is $ft")
++
++                        if(ft.toInt() != 7) continue
++
++                        // RTP header 12 byte
++                        // AMR in RTP header 10 bits
++                        // Packet size 32, FT=7
++                        val baOs = ByteArrayOutputStream()
++
++                        baOs.write( ft.toInt() shl 3)
++
++                        var m = 0
++                        // Warning: we should take good care counting the **bits** of the packet based on FT
++                        for(i in 13 until dgram.length ) {
++                            // Take 6 bits left, 2 bits right
++                            val left = (dgramBuf[i].toUByte().toUInt().toInt() and 0x3f)  shl 2
++                            val right = (dgramBuf[i + 1 ].toUByte().toUInt().toInt() shr 6) and 0x3
++                            m++
++                            baOs.write(left or right)
++                        }
++                        //Rlog.d(TAG, "Received RTP data of length ${dgram.length} $m")
++                        baOs.toByteArray()
+                     }
+-                    //Rlog.d(TAG, "Received RTP data of length ${dgram.length} $m")
+ 
+                     // Outputs left in the codec stop it from taking input, so never wait forever for an input buffer
+                     val inBufIndex = decoder.dequeueInputBuffer(20_000)
+                     //Rlog.d(TAG, "Got decoding input buffer $inBufIndex")
+                     if (inBufIndex >= 0) {
+                         val inBuf = decoder.getInputBuffer(inBufIndex)!!
+-                        val data = baOs.toByteArray()
++                        val data = frames
+                         inBuf.clear()
+                         inBuf.put(data)
+                         decoder.queueInputBuffer(inBufIndex, 0, data.size, 0, 0)
+@@ -1895,7 +1964,8 @@ a=sendrecv
+     }
+ 
+     private fun audioAnswerSdp(owner: String, port: Int, amrTrack: Int, amrTrackDesc: String,
+-                               dtmfTrack: Int, dtmfTrackDesc: String, qosLines: String = ""): ByteArray {
++                               dtmfTrack: Int, dtmfTrackDesc: String, qosLines: String = "",
++                               wbFmtp: String? = null): ByteArray {
+         val ipType = if(socket.gLocalAddr() is Inet6Address) "IP6" else "IP4"
+         val allTracks = listOf(amrTrack, dtmfTrack).sorted()
+         return """
+@@ -1915,7 +1985,7 @@ a=$amrTrackDesc
+ a=ptime:20
+ a=maxptime:240
+ a=$dtmfTrackDesc
+-a=fmtp:$amrTrack mode-set=7;octet-align=0;max-red=0
++a=${wbFmtp ?: "fmtp:$amrTrack mode-set=7;octet-align=0;max-red=0"}
+ a=fmtp:$dtmfTrack 0-15
+ ${qosLines}a=sendrecv
+                        """.trim().sdpLines()
+@@ -1957,7 +2027,7 @@ ${qosLines}a=sendrecv
+             statusCode = 200,
+             statusString = "OK",
+             headersParam = headers,
+-            body = audioAnswerSdp(owner, call.rtpSocket.localPort, call.amrTrack, call.amrTrackDesc, call.dtmfTrack, call.dtmfTrackDesc)
++            body = audioAnswerSdp(owner, call.rtpSocket.localPort, call.amrTrack, call.amrTrackDesc, call.dtmfTrack, call.dtmfTrackDesc, wbFmtp = call.wbFmtp)
+         )
+         send(reply)
+         return 0
+@@ -2056,11 +2126,24 @@ ${qosLines}a=sendrecv
+ 
+         // Look for an AMR/8000 mode
+         // TODO: Select which one? SFR has two, one with mode-set=7 one without it. This would require reading the fmtp lines
+-        val (amrTrack, amrTrackDesc) = lookTrackMatching("AMR/8000", "octet-align=0", "octet-align=1") ?: return 488
++        val offeredOrder = sdpMedia.split(" ").drop(3)
++        fun offeredFmtp(pt: String): String =
++            attributes.firstOrNull { it.startsWith("fmtp:$pt ") } ?: "fmtp:$pt octet-align=0"
++        val wbOffer = offeredOrder.firstOrNull { pt ->
++            attributes.any { it.startsWith("rtpmap:$pt AMR-WB/16000", ignoreCase = true) } &&
++                AmrWb.supported(offeredFmtp(pt))
++        }
++        val wbFmtp = wbOffer?.let { offeredFmtp(it) }
++
++        val (amrTrack, amrTrackDesc) = wbOffer?.let { pt ->
++            Pair(pt.toInt(), attributes.first { it.startsWith("rtpmap:$pt ") })
++        } ?: lookTrackMatching("AMR/8000", "octet-align=0", "octet-align=1") ?: return 488
+         val amrTrackRequirements = trackRequirements(amrTrack)
+ 
+         // Look for a DTMF track, use the 8000Hz-based one to match AMR timestamps
+-        val (dtmfTrack, dtmfTrackDesc) = lookTrackMatching("telephone-event/8000") ?: return 488
++        val wbDtmf = if (wbOffer != null) lookTrackMatching("telephone-event/16000") else null
++        val dtmfRate = if (wbDtmf != null) 16000 else 8000
++        val (dtmfTrack, dtmfTrackDesc) = wbDtmf ?: lookTrackMatching("telephone-event/8000") ?: return 488
+ 
+         // destination is sip:<owner>@realm, extract owner
+         val owner = request.destination.substringAfter("sip:").substringBefore("@")
+@@ -2072,7 +2155,8 @@ ${qosLines}a=sendrecv
+         incomingInvite = request
+         onIncomingCall?.invoke(Object(), m, mapOf(
+             "call-id" to callId,
+-            "privacy" to privacy.toString()))
++            "privacy" to privacy.toString(),
++            "wideband" to (wbFmtp != null).toString()))
+ 
+         worker("incoming-call", ::dropCall) {
+             // Need to sleep a bit so that our 100 Trying is sent first. Kinda weird.
+@@ -2091,7 +2175,7 @@ ${qosLines}a=sendrecv
+             val contactTel =
+                 """<sip:$myTel@$local;transport=tcp>;expires=600000;+sip.instance="$sipInstance";+g.3gpp.icsi-ref="urn%3Aurn-7%3A3gpp-service.ims.icsi.mmtel";+g.3gpp.smsip;audio"""
+             val mySeqCounter = reliableSequenceCounter++
+-            val mySdp = audioAnswerSdp(owner, rtpSocket.localPort, amrTrack, amrTrackDesc, dtmfTrack, dtmfTrackDesc, qosLines)
++            val mySdp = audioAnswerSdp(owner, rtpSocket.localPort, amrTrack, amrTrackDesc, dtmfTrack, dtmfTrackDesc, qosLines, wbFmtp)
+ 
+             val myHeaders = commonHeaders +
+                 """
+@@ -2117,6 +2201,8 @@ ${qosLines}a=sendrecv
+                 rtpSocket =  rtpSocket,
+                 sdp = mySdp,
+                 hasEarlyMedia = hasEarlyMedia,
++                wbFmtp = wbFmtp,
++                dtmfRate = dtmfRate,
+             )
+             if (activeCallId != callId) {
+                 rtpSocket.close()

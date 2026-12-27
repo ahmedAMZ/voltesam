@@ -1,5 +1,5 @@
 diff --git a/app/build.gradle b/app/build.gradle
-index bd98beb..e43cbea 100644
+index bd98beb..671fccc 100644
 --- a/app/build.gradle
 +++ b/app/build.gradle
 @@ -12,7 +12,7 @@ android {
@@ -7,7 +7,7 @@ index bd98beb..e43cbea 100644
          targetSdk 33
          versionCode 67
 -        versionName "1.0-vk3"
-+        versionName "1.0-vk4"
++        versionName "1.0-vk5"
  
          testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
          /*externalNativeBuild {
@@ -99,7 +99,7 @@ index a2f12c9..2cdc870 100644
  	}
  
 diff --git a/app/src/main/java/me/phh/sip/SipHandler.kt b/app/src/main/java/me/phh/sip/SipHandler.kt
-index 66fae16..f779648 100644
+index 66fae16..05643b4 100644
 --- a/app/src/main/java/me/phh/sip/SipHandler.kt
 +++ b/app/src/main/java/me/phh/sip/SipHandler.kt
 @@ -18,6 +18,8 @@ import android.telephony.Rlog
@@ -150,7 +150,34 @@ index 66fae16..f779648 100644
  
      lateinit private var plainSocket: SipConnection
      lateinit private var socket: SipConnection
-@@ -431,20 +465,18 @@ class SipHandler(val ctxt: Context, val slotId: Int) {
+@@ -229,6 +263,26 @@ class SipHandler(val ctxt: Context, val slotId: Int) {
+         return reopened
+     }
+ 
++    private var pendingReregister: Runnable? = null
++
++    // A link change seen during a call is applied once the call ends, not dropped
++    private fun reregisterWhenIdle(reason: String) {
++        pendingReregister?.let(myHandler::removeCallbacks)
++        val r = object : Runnable {
++            override fun run() {
++                if (stopped) return
++                if (activeCallId != null) {
++                    myHandler.postDelayed(this, 5_000L)
++                } else {
++                    pendingReregister = null
++                    requestReregister(reason)
++                }
++            }
++        }
++        pendingReregister = r
++        myHandler.postDelayed(r, 5_000L)
++    }
++
+     private fun requestReregister(reason: String) {
+         Rlog.w(TAG, "Registering again: $reason")
+         val readerGone = synchronized(controlLock) {
+@@ -431,20 +485,18 @@ class SipHandler(val ctxt: Context, val slotId: Int) {
              val t = try { InetAddress.getByName("ims.mnc${mnc}.mcc${mcc}.pub.3gppnetwork.org") } catch(t: Throwable) { null }
              val t2 = try { InetAddress.getByName("ims.mnc${mnc}.mcc${mcc}.3gppnetwork.org") } catch(t: Throwable) { null }
              Rlog.d(TAG, "Resolved $t and $t2")
@@ -176,7 +203,7 @@ index 66fae16..f779648 100644
  
          val clientSpiC = ipSecManager.allocateSecurityParameterIndex(localAddr)
          val clientSpiS = ipSecManager.allocateSecurityParameterIndex(localAddr, clientSpiC.spi + 1)
-@@ -691,8 +723,31 @@ class SipHandler(val ctxt: Context, val slotId: Int) {
+@@ -691,8 +743,32 @@ class SipHandler(val ctxt: Context, val slotId: Int) {
                      Rlog.d(TAG, "IMS network link properties changed $linkProperties")
                      val pcscfs = linkProperties!!.javaClass.getMethod("getPcscfServers").invoke(linkProperties) as List<*>
                      Rlog.d(TAG, "Got pcscfs $pcscfs")
@@ -200,6 +227,7 @@ index 66fae16..f779648 100644
 +                    if (techChanged || localChanged || pcscfChanged) {
 +                        if (activeCallId != null) {
 +                            Rlog.w(TAG, "Deferring IMS link change during active call: tech=${registrationTechName(registrationTech)}->${registrationTechName(newTech)} iface=${linkProperties.interfaceName}")
++                            reregisterWhenIdle("IMS link changed during a call")
 +                            return
 +                        }
 +                        val reason = "IMS link changed tech=${registrationTechName(registrationTech)}->${registrationTechName(newTech)} " +
@@ -209,7 +237,7 @@ index 66fae16..f779648 100644
                      }
                  }
  
-@@ -756,6 +811,9 @@ class SipHandler(val ctxt: Context, val slotId: Int) {
+@@ -756,6 +832,9 @@ class SipHandler(val ctxt: Context, val slotId: Int) {
  
      @SuppressLint("MissingPermission")
      private fun accessNetworkInfo(): SipHeadersMap {
