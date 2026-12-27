@@ -26,7 +26,6 @@ for f in glob.glob("**/*.xml", recursive=True):
 NOT_PRIVILEGED = {
     "android.permission.READ_PHONE_STATE",
     "android.permission.ACCESS_NETWORK_STATE",
-    "android.permission.CHANGE_NETWORK_STATE",
     "android.permission.INTERNET",
     "android.permission.WAKE_LOCK",
     "android.permission.RECEIVE_BOOT_COMPLETED",

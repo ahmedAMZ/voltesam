@@ -14,12 +14,6 @@ log() { echo "$(date +%H:%M:%S) $*" >> "$LOG"; }
 until [ "$(getprop sys.boot_completed)" = "1" ]; do sleep 2; done
 sleep 5
 
-# Treble app's "Force the presence of 4G Calling setting". system.prop sets the same three,
-# but a "0" the Treble app saved earlier is a persistent property and can win at boot.
-for p in volte_avail_ovr wfc_avail_ovr allow_ims_off; do
-  setprop "persist.dbg.$p" 1
-done
-
 # com.android.phone keeps this binding only in memory, so it has to be repeated whenever
 # the phone process restarts (see the loop below). Same call the Floss IMS module made.
 bind_ims() {
