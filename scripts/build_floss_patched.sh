@@ -52,6 +52,9 @@ if [ -f "$AMRWB" ]; then
   # receive every AMR narrowband mode, not only 12.2k (builds on the AMR-WB patch)
   log "applying floss-amr-nb-modes.patch"
   git apply "$ROOT/patches/floss-amr-nb-modes.patch" >&2
+  # no SIM keys, phone numbers, SIP headers or per-packet lines in the log
+  log "applying floss-log-privacy.patch"
+  git apply "$ROOT/patches/floss-log-privacy.patch" >&2
   EXPECTED_VERSION="1.0-vk9"
 else
   EXPECTED_VERSION="1.0-vk7"
@@ -118,6 +121,9 @@ if [ -f "$AMRWB" ] && ! grep -qa "audio/amr-wb" "$W/all.dex"; then
 fi
 if [ -f "$AMRWB" ] && ! grep -qa "me/phh/sip/AmrNb" "$W/all.dex"; then
   log "AMR-NB modes patch not present in the built dex"; exit 1
+fi
+if [ -f "$AMRWB" ] && ! grep -qa "me/phh/log/Rlog" "$W/all.dex"; then
+  log "log privacy patch not present in the built dex"; exit 1
 fi
 if grep -qa "No response to INVITE" "$W/all.dex"; then
   log "old INVITE timeout patch unexpectedly present in the built dex"; exit 1

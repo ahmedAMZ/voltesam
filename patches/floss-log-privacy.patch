@@ -1,0 +1,251 @@
+diff --git a/app/src/main/java/me/phh/ims/MainActivity.kt b/app/src/main/java/me/phh/ims/MainActivity.kt
+index 2957c43..a161f6b 100644
+--- a/app/src/main/java/me/phh/ims/MainActivity.kt
++++ b/app/src/main/java/me/phh/ims/MainActivity.kt
+@@ -11,7 +11,7 @@ import android.os.Handler
+ import android.os.HandlerThread
+ import android.system.OsConstants.AF_INET
+ import android.system.OsConstants.AF_INET6
+-import android.telephony.Rlog
++import me.phh.log.Rlog
+ import android.telephony.SmsMessage
+ import android.telephony.TelephonyManager
+ import android.widget.TextView
+diff --git a/app/src/main/java/me/phh/ims/PhhImsBroadcastReceiver.kt b/app/src/main/java/me/phh/ims/PhhImsBroadcastReceiver.kt
+index 9ec3911..057b4b7 100644
+--- a/app/src/main/java/me/phh/ims/PhhImsBroadcastReceiver.kt
++++ b/app/src/main/java/me/phh/ims/PhhImsBroadcastReceiver.kt
+@@ -5,7 +5,7 @@ import android.content.BroadcastReceiver
+ import android.content.Context
+ import android.content.Intent
+ import android.os.PowerManager
+-import android.telephony.Rlog
++import me.phh.log.Rlog
+ import kotlinx.coroutines.CoroutineScope
+ import kotlinx.coroutines.Dispatchers
+ import kotlinx.coroutines.launch
+diff --git a/app/src/main/java/me/phh/ims/PhhImsConfig.kt b/app/src/main/java/me/phh/ims/PhhImsConfig.kt
+index bc25b22..9c30cb4 100644
+--- a/app/src/main/java/me/phh/ims/PhhImsConfig.kt
++++ b/app/src/main/java/me/phh/ims/PhhImsConfig.kt
+@@ -2,7 +2,7 @@
+ package me.phh.ims
+ 
+ import android.os.PersistableBundle
+-import android.telephony.Rlog
++import me.phh.log.Rlog
+ import android.telephony.ims.RcsClientConfiguration
+ import android.telephony.ims.stub.ImsConfigImplBase
+ 
+diff --git a/app/src/main/java/me/phh/ims/PhhImsService.kt b/app/src/main/java/me/phh/ims/PhhImsService.kt
+index 41afcd6..088c26c 100644
+--- a/app/src/main/java/me/phh/ims/PhhImsService.kt
++++ b/app/src/main/java/me/phh/ims/PhhImsService.kt
+@@ -8,7 +8,7 @@ import android.content.Intent
+ import android.content.IntentFilter
+ import android.os.Binder
+ import android.os.SystemClock
+-import android.telephony.Rlog
++import me.phh.log.Rlog
+ import android.telephony.TelephonyManager
+ import android.telephony.ims.ImsService
+ import android.telephony.ims.feature.ImsFeature
+diff --git a/app/src/main/java/me/phh/ims/PhhImsSms.kt b/app/src/main/java/me/phh/ims/PhhImsSms.kt
+index b181861..e369e92 100644
+--- a/app/src/main/java/me/phh/ims/PhhImsSms.kt
++++ b/app/src/main/java/me/phh/ims/PhhImsSms.kt
+@@ -1,7 +1,7 @@
+ //SPDX-License-Identifier: GPL-2.0
+ package me.phh.ims
+ 
+-import android.telephony.Rlog
++import me.phh.log.Rlog
+ import android.telephony.SmsManager
+ import android.telephony.ims.stub.ImsSmsImplBase
+ import me.phh.sip.SipHandler
+diff --git a/app/src/main/java/me/phh/ims/PhhMmTelFeature.kt b/app/src/main/java/me/phh/ims/PhhMmTelFeature.kt
+index fa3b9df..f1509cc 100644
+--- a/app/src/main/java/me/phh/ims/PhhMmTelFeature.kt
++++ b/app/src/main/java/me/phh/ims/PhhMmTelFeature.kt
+@@ -3,7 +3,7 @@ package me.phh.ims
+ 
+ import android.os.Bundle
+ import android.os.Message
+-import android.telephony.Rlog
++import me.phh.log.Rlog
+ import android.telephony.SubscriptionManager
+ import android.telephony.ims.ImsCallProfile
+ import android.telephony.ims.ImsCallSessionListener
+diff --git a/app/src/main/java/me/phh/log/Rlog.kt b/app/src/main/java/me/phh/log/Rlog.kt
+new file mode 100644
+index 0000000..08dc138
+--- /dev/null
++++ b/app/src/main/java/me/phh/log/Rlog.kt
+@@ -0,0 +1,26 @@
++package me.phh.log
++
++import android.util.Log
++
++/**
++ * Drop-in for android.telephony.Rlog: keeps only the first line of a message (SIP headers, bodies
++ * and SMS payloads follow it) and masks phone numbers, IMSI/IMEI, cell ids and long hex strings.
++ */
++object Rlog {
++    private val number = Regex("\\+?\\d{5,}")
++    private val hex = Regex("\\b[0-9a-fA-F]{16,}\\b")
++
++    fun mask(s: String): String = number.replace(hex.replace(s, "<hex>"), "<num>")
++
++    fun clean(msg: String): String {
++        val first = msg.substringBefore('\n').trimEnd('\r')
++        return mask(first) + if (first.length < msg.trimEnd().length) " [...]" else ""
++    }
++
++    private fun with(msg: String, t: Throwable?) =
++        if (t == null) clean(msg) else clean(msg) + "\n" + mask(Log.getStackTraceString(t))
++
++    fun d(tag: String, msg: String, t: Throwable? = null): Int = android.telephony.Rlog.d(tag, with(msg, t))
++    fun w(tag: String, msg: String, t: Throwable? = null): Int = android.telephony.Rlog.w(tag, with(msg, t))
++    fun e(tag: String, msg: String, t: Throwable? = null): Int = android.telephony.Rlog.e(tag, with(msg, t))
++}
+diff --git a/app/src/main/java/me/phh/mtk/MtkImsHandler.kt b/app/src/main/java/me/phh/mtk/MtkImsHandler.kt
+index 487802c..9b1d2d3 100644
+--- a/app/src/main/java/me/phh/mtk/MtkImsHandler.kt
++++ b/app/src/main/java/me/phh/mtk/MtkImsHandler.kt
+@@ -13,7 +13,7 @@ import android.os.HandlerThread
+ import android.os.IBinder
+ import android.os.Parcel
+ import android.os.ServiceManager
+-import android.telephony.Rlog
++import me.phh.log.Rlog
+ import android.telephony.SubscriptionManager
+ 
+ // MediaTek modems run the IMS stack themselves: we only hand them the IMS PDN and relay the registration state.
+diff --git a/app/src/main/java/me/phh/sip/SipChallenge.kt b/app/src/main/java/me/phh/sip/SipChallenge.kt
+index 9e9a5c7..cd478a3 100644
+--- a/app/src/main/java/me/phh/sip/SipChallenge.kt
++++ b/app/src/main/java/me/phh/sip/SipChallenge.kt
+@@ -1,7 +1,7 @@
+ //SPDX-License-Identifier: GPL-2.0
+ package me.phh.sip
+ 
+-import android.telephony.Rlog
++import me.phh.log.Rlog
+ import android.telephony.TelephonyManager
+ import android.util.Base64
+ 
+@@ -20,7 +20,6 @@ fun sipAkaChallenge(tm: TelephonyManager, nonceB64: String): SipAkaResult {
+     val challengeArray = challengeBytes.toByteArray()
+ 
+     val challenge = Base64.encodeToString(challengeArray, Base64.NO_WRAP)
+-    Rlog.d(TAG, "Challenge B64 is $challenge")
+ 
+     val responseB64 =
+         tm.getIccAuthentication(
+@@ -51,7 +50,6 @@ fun sipAkaChallenge(tm: TelephonyManager, nonceB64: String): SipAkaResult {
+     Rlog.d(TAG, "ikLen $ikLen")
+     val ik = (0 until ikLen).map { responseStream.nextByte() }.toList()
+ 
+-    Rlog.d(TAG, "Got res $res ck $ck ik $ik")
+ 
+     return SipAkaResult(res = res.toByteArray(), ck = ck.toByteArray(), ik = ik.toByteArray())
+ }
+@@ -71,7 +69,6 @@ data class SipAkaDigestSess(
+     var digest: String = ""
+ 
+     init {
+-        Rlog.d(TAG, "H1 = $H1, H2 = REGISTER:$uri = $H2")
+         increment()
+     }
+ 
+@@ -79,7 +76,6 @@ data class SipAkaDigestSess(
+         nonceCount = "%08d".format(nonceCount.toInt() + 1)
+         cnonce = randomBytes(8).toHex() // 16 bytes on some traces
+         digest = "$H1:$nonceB64:$nonceCount:$cnonce:auth:$H2".toMD5()
+-        Rlog.d(TAG, "chall $H1:$nonceB64:$nonceCount:$cnonce:auth:$H2 $digest")
+     }
+ 
+     override fun toString(): String =
+@@ -100,13 +96,11 @@ data class SipAkaDigest(
+     var digest: String = ""
+ 
+     init {
+-        Rlog.d(TAG, "H1 = $H1, H2 = REGISTER:$uri = $H2")
+         increment()
+     }
+ 
+     fun increment() {
+         digest = "$H1:$nonceB64:$H2".toMD5()
+-        Rlog.d(TAG, "chall $H1:$nonceB64:$H2 $digest")
+     }
+ 
+     override fun toString(): String =
+diff --git a/app/src/main/java/me/phh/sip/SipConnection.kt b/app/src/main/java/me/phh/sip/SipConnection.kt
+index 030e6e0..7ead22e 100644
+--- a/app/src/main/java/me/phh/sip/SipConnection.kt
++++ b/app/src/main/java/me/phh/sip/SipConnection.kt
+@@ -4,7 +4,7 @@ package me.phh.sip
+ import android.net.IpSecManager
+ import android.net.IpSecTransform
+ import android.net.Network
+-import android.telephony.Rlog
++import me.phh.log.Rlog
+ import java.io.FileDescriptor
+ import java.io.InputStream
+ import java.io.OutputStream
+diff --git a/app/src/main/java/me/phh/sip/SipHandler.kt b/app/src/main/java/me/phh/sip/SipHandler.kt
+index f5a4650..1c6610d 100644
+--- a/app/src/main/java/me/phh/sip/SipHandler.kt
++++ b/app/src/main/java/me/phh/sip/SipHandler.kt
+@@ -14,7 +14,7 @@ import android.telephony.CellInfoLte
+ import android.telephony.CellInfoNr
+ import android.telephony.CellInfoWcdma
+ import android.telephony.PhoneNumberUtils
+-import android.telephony.Rlog
++import me.phh.log.Rlog
+ import android.telephony.SmsManager
+ import android.telephony.SubscriptionManager
+ import android.telephony.TelephonyManager
+@@ -1925,7 +1925,6 @@ a=sendrecv
+ 
+                     // Check RTP payload type
+                     val pt = dgramBuf[1].toUByte().toInt() and 0x7f
+-                    Rlog.d(TAG, "Received RTP data is length ${dgram.length} pt is $pt")
+ 
+                     val frames: ByteArray = if (wideband) {
+                         if (pt != call.amrTrack) continue
+@@ -2401,7 +2400,7 @@ Supported: 100rel, replaces, timer
+         }
+ 
+         val data = SipSmsEncodeSms(ref.toByte(), "+$smsc", pdu)
+-        Rlog.d(TAG, "sending sms ${data.toHex()} to smsc $smsc")
++        Rlog.d(TAG, "sending sms (${data.size} bytes) to smsc $smsc")
+         val dest =
+             if(smscIdentity != null)
+                 "sip:$smscIdentity"
+diff --git a/app/src/main/java/me/phh/sip/SipReader.kt b/app/src/main/java/me/phh/sip/SipReader.kt
+index 571b34f..5d64d75 100644
+--- a/app/src/main/java/me/phh/sip/SipReader.kt
++++ b/app/src/main/java/me/phh/sip/SipReader.kt
+@@ -1,7 +1,7 @@
+ //SPDX-License-Identifier: GPL-2.0
+ package me.phh.sip
+ 
+-import android.telephony.Rlog
++import me.phh.log.Rlog
+ import java.io.BufferedInputStream
+ import java.io.InputStream
+ 
+diff --git a/app/src/main/java/me/phh/sip/Sms.kt b/app/src/main/java/me/phh/sip/Sms.kt
+index daa9601..f49cfdb 100644
+--- a/app/src/main/java/me/phh/sip/Sms.kt
++++ b/app/src/main/java/me/phh/sip/Sms.kt
+@@ -2,7 +2,7 @@
+ package me.phh.sip
+ 
+ import android.telephony.PhoneNumberUtils
+-import android.telephony.Rlog
++import me.phh.log.Rlog
+ import java.nio.ByteBuffer
+ import java.nio.ByteOrder
+ 
