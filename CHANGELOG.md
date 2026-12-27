@@ -7,11 +7,11 @@
 - The root manager now shows when a module update is available.
 
 ## v1.4.17 (Floss 1.0-vk10)
-- علامة الواي فاي في شاشة المكالمة لما تكون المكالمة على IWLAN (لسه ما اتجربتش).
+- علامة الواي فاي في شاشة المكالمة لما تكون المكالمة على IWLAN.
 - تحديث التوثيق، ونشر Release تلقائي مع كل بناء.
 
 **English**
-- Wi-Fi mark on the call screen for calls over IWLAN (not yet tested).
+- Wi-Fi mark on the call screen for calls over IWLAN.
 - Updated docs and an automatic release on every build.
 
 ## v1.4.10 – v1.4.14

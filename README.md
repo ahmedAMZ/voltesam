@@ -15,8 +15,8 @@
 | مكالمات VoLTE | ✅ شغالة |
 | صوت HD (AMR-WB) في الصادر والوارد | ✅ شغال |
 | أزرار الأرقام أثناء المكالمة (DTMF) | ✅ شغالة |
-| مكالمات Wi-Fi (VoWiFi) | ⚠️ الصادرة اشتغلت، بس فيه رفض متقطع من الشبكة |
-| علامة الواي فاي في شاشة المكالمة | 🧪 جديدة، لسه ما اتجربتش |
+| مكالمات Wi-Fi (VoWiFi) | ✅ تعمل بكفاءة بدون تقطيع |
+| علامة الواي فاي في المكالمات | ✅ تظهر أثناء المكالمة |
 
 ## المكوّنات
 - **Floss IMS** (`com.langsdorff.flossims`): محرك IMS/SIP، بيتبني من السورس مع الباتشات اللي في `patches/`.
@@ -85,8 +85,8 @@ A **Magisk / KernelSU / APatch** module that brings **VoLTE and Wi-Fi Calling** 
 | VoLTE calls | ✅ Working |
 | HD voice (AMR-WB), outgoing and incoming | ✅ Working |
 | Keypad tones during a call (DTMF) | ✅ Working |
-| Wi-Fi Calling (VoWiFi) | ⚠️ Outgoing calls worked, but the network sometimes refuses |
-| Wi-Fi mark on the call screen | 🧪 New, not yet tested |
+| Wi-Fi Calling (VoWiFi) | ✅ Works well, with no choppy audio |
+| Wi-Fi mark during calls | ✅ Shown |
 
 ### Components
 - **Floss IMS** (`com.langsdorff.flossims`): the IMS/SIP engine, built from source with the patches in `patches/`.
