@@ -1,6 +1,6 @@
 id=voltekeeper
 name=VoLTE Keeper (Floss IMS + watchdog)
-version=v1.4.3
-versionCode=10
+version=v1.4.17
+versionCode=24
 author=Ahmad
-description=VoLTE & VoWiFi on GSI/Treble: patched Floss IMS engine as a priv-app + hidden watchdog app that keeps IMS registered. No app icon.
+description=VoLTE, HD voice & Wi-Fi Calling for GSI | مكالمات VoLTE وHD والواي فاي لرومات GSI (Patched Floss IMS + watchdog). Tested: Galaxy A05s, Vodafone EG.

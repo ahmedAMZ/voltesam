@@ -1,0 +1,61 @@
+# سجل التغييرات / Changelog
+
+## v1.4.17 (Floss 1.0-vk10)
+- علامة الواي فاي في شاشة المكالمة لما تكون المكالمة على IWLAN (لسه ما اتجربتش).
+- تحديث التوثيق، ونشر Release تلقائي مع كل بناء.
+
+**English**
+- Wi-Fi mark on the call screen for calls over IWLAN (not yet tested).
+- Updated docs and an automatic release on every build.
+
+## v1.4.10 – v1.4.14
+- استقبال كل معدلات AMR العادي، مش 12.2 بس.
+- إخفاء الأرقام وIMSI وIMEI من لوج Floss.
+- تحسين إصلاح الصدى: التركيب وقت الإقلاع، وعدم إعادة تشغيل الصوت أثناء مكالمة.
+
+**English**
+- Receives every AMR narrowband mode, not only 12.2.
+- Masks numbers, IMSI and IMEI in the Floss log.
+- Better echo fix: mounted at boot, no audio restart during a call.
+
+## v1.4.8 – v1.4.9
+- إصلاح علامة HD في المكالمات الصادرة.
+
+**English**
+- Fixed the HD mark on outgoing calls.
+
+## v1.4.6
+- إرسال أزرار الأرقام أثناء المكالمة (DTMF، RFC 4733).
+
+**English**
+- Keypad tones during a call (DTMF, RFC 4733).
+
+## v1.4.5
+- صوت HD بكودك AMR-WB.
+
+**English**
+- HD voice with the AMR-WB codec.
+
+## v1.4.4
+- تنفيذ إعادة التسجيل المؤجلة بعد انتهاء المكالمة.
+
+**English**
+- A re-registration deferred during a call now runs afterwards.
+
+## v1.4.3
+- دعم VoWiFi: فصل صلاحيات LTE وIWLAN، واكتشاف نفق الواي فاي، وإعدادات carrier config الخاصة به.
+
+**English**
+- VoWiFi support: separate LTE and IWLAN capabilities, Wi-Fi tunnel detection and its carrier config.
+
+## v1.4.2
+- إصلاح صيغة `tel:` وقراءة رقم الشريحة من `P-Associated-URI`.
+
+**English**
+- Fixed the `tel:` URI format and reads the SIM number from `P-Associated-URI`.
+
+## v1.4.0
+- إصلاح صدى الصوت.
+
+**English**
+- Call echo fix.

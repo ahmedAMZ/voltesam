@@ -74,8 +74,18 @@ jobs:
           path: build/VolteKeeper-v*.zip
           if-no-files-found: error
 
-      - name: Publish a release (tags only)
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: build/VolteKeeper-v*.zip
+      # Every build except pull requests becomes a release. The run number keeps each tag unique.
+      - name: Publish a release
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FLOSS_SOURCE: ${{ github.event.inputs.flossims || 'patched' }}
+        run: |
+          set -euo pipefail
+          VER=$(sed -n 's/.*versionName *= *"\(.*\)".*/\1/p' app/build.gradle.kts | head -1)
+          ZIP="build/VolteKeeper-v$VER.zip"
+          if [ "$GITHUB_REF_TYPE" = tag ]; then TAG="$GITHUB_REF_NAME"; else TAG="v$VER-build.$GITHUB_RUN_NUMBER"; fi
+          bash scripts/release_notes.sh "$VER" "$FLOSS_SOURCE" "$ZIP" > build/notes.md
+          gh release create "$TAG" "$ZIP" --target "$GITHUB_SHA" \
+            --title "VoLTE Keeper v$VER (build $GITHUB_RUN_NUMBER)" \
+            --notes-file build/notes.md --generate-notes
