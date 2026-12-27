@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.PersistableBundle
@@ -84,6 +85,7 @@ class Keeper private constructor(private val app: Context) {
                     val k = Keeper(ctx.applicationContext)
                     inst = k
                     k.begin()
+                    k.requestImsNetwork()
                 }
             }
         }
@@ -107,6 +109,21 @@ class Keeper private constructor(private val app: Context) {
     private val lastCfg = HashMap<Int, Long>()
     private val prefs by lazy {
         app.createDeviceProtectedStorageContext().getSharedPreferences("keeper", Context.MODE_PRIVATE)
+    }
+
+    // Treble app's "Request IMS network": hold a request for the IMS network. Level 0 only watches.
+    private fun requestImsNetwork() {
+        if (level() < 1) return
+        try {
+            val request = NetworkRequest.Builder()
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_IMS)
+                .build()
+            app.getSystemService(ConnectivityManager::class.java)
+                .requestNetwork(request, ConnectivityManager.NetworkCallback())
+            Klog.i("IMS network requested")
+        } catch (t: Throwable) {
+            Klog.i("IMS network request failed: $t")
+        }
     }
 
     private val subListener = object : SubscriptionManager.OnSubscriptionsChangedListener() {

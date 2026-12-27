@@ -6,6 +6,7 @@
         <permission name="android.permission.READ_PRIVILEGED_PHONE_STATE" />
         <permission name="android.permission.READ_PRECISE_PHONE_STATE" />
         <permission name="android.permission.FORCE_STOP_PACKAGES" />
+        <permission name="android.permission.CONNECTIVITY_USE_RESTRICTED_NETWORKS" />
     </privapp-permissions>
     <hidden-api-whitelisted-app package="com.ahmad.voltekeeper" />
     <allow-in-power-save package="com.ahmad.voltekeeper" />
