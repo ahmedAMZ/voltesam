@@ -49,7 +49,7 @@ if [ -f "$AMRWB" ]; then
   log "applying $(basename "$AMRWB")"
   git apply --check "$AMRWB" >&2
   git apply "$AMRWB" >&2
-  EXPECTED_VERSION="1.0-vk8"
+  EXPECTED_VERSION="1.0-vk9"
 else
   EXPECTED_VERSION="1.0-vk7"
 fi
