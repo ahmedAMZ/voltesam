@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Prints (stdout, last line) the directory that contains the FlossIms module's `system/` tree.
 # FLOSS_SOURCE=patched (default)  -> Floss v67 built from source with RFC 3966 tel URI + P-Associated-URI + VoWiFi/IWLAN patches;
-#                                    on any failure falls back to the bundled v67
+#                                    any failure stops the build (no silent fallback)
 # FLOSS_SOURCE=latest              -> newest release of clangsdorff/ims, only if it passes check_floss.py
-# FLOSS_SOURCE=bundled            -> prebuilt/flossims-v67 (also the fallback on any problem)
+# FLOSS_SOURCE=bundled            -> prebuilt/flossims-v67 (also the fallback for "latest")
 set -uo pipefail
 BUNDLED="prebuilt/flossims-v67"
 SRC="${FLOSS_SOURCE:-patched}"
@@ -14,8 +14,9 @@ if [ "$SRC" = "patched" ]; then
     echo "$D"
     exit 0
   fi
-  echo "patched Floss build failed or did not pass the boot-safety check, falling back to the bundled copy" >&2
-  SRC="bundled"
+  echo "ERROR: patched Floss build failed or did not pass the boot-safety check." >&2
+  echo "To ship the unpatched v67 on purpose, run the workflow with flossims=bundled." >&2
+  exit 1
 fi
 
 if [ "$SRC" = "latest" ]; then

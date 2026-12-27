@@ -1,0 +1,95 @@
+diff --git a/app/src/main/java/me/phh/sip/AmrNb.kt b/app/src/main/java/me/phh/sip/AmrNb.kt
+new file mode 100644
+index 0000000..e939bf9
+--- /dev/null
++++ b/app/src/main/java/me/phh/sip/AmrNb.kt
+@@ -0,0 +1,50 @@
++package me.phh.sip
++
++/** AMR narrowband, bandwidth-efficient RTP payload (RFC 4867) -> MediaCodec storage frames, every mode */
++object AmrNb {
++    // speech bits of FT 0..7: 4.75 to 12.2 kbps
++    private val frameBits = intArrayOf(95, 103, 118, 134, 148, 159, 204, 244)
++    private const val SID = 8
++    private const val NO_DATA = 15
++
++    private fun bits(ft: Int): Int? = when (ft) {
++        in 0..7 -> frameBits[ft]
++        SID -> 39
++        NO_DATA -> 0
++        else -> null
++    }
++
++    /** Speech frames only, anything malformed is dropped */
++    fun unpack(buf: ByteArray, offset: Int, length: Int): List<ByteArray> {
++        var pos = 0
++        val total = length * 8
++        fun get(count: Int): Int {
++            var v = 0
++            repeat(count) {
++                v = (v shl 1) or ((buf[offset + pos / 8].toInt() shr (7 - pos % 8)) and 1)
++                pos++
++            }
++            return v
++        }
++        if (total < 10) return emptyList()
++        get(4) // CMR, we stay on our own mode
++        val toc = mutableListOf<Pair<Int, Int>>()
++        do {
++            if (pos + 6 > total) return emptyList()
++            val more = get(1)
++            toc.add(get(4) to get(1))
++        } while (more == 1)
++        val frames = mutableListOf<ByteArray>()
++        for ((ft, q) in toc) {
++            val n = bits(ft) ?: return emptyList()
++            if (pos + n > total) break
++            val frame = ByteArray(1 + (n + 7) / 8)
++            frame[0] = ((ft shl 3) or (q shl 2)).toByte()
++            for (i in 0 until n) {
++                if (get(1) != 0) frame[1 + i / 8] = (frame[1 + i / 8].toInt() or (0x80 shr (i % 8))).toByte()
++            }
++            if (ft <= 7) frames.add(frame)
++        }
++        return frames
++    }
++}
+diff --git a/app/src/main/java/me/phh/sip/SipHandler.kt b/app/src/main/java/me/phh/sip/SipHandler.kt
+index b86965d..f5a4650 100644
+--- a/app/src/main/java/me/phh/sip/SipHandler.kt
++++ b/app/src/main/java/me/phh/sip/SipHandler.kt
+@@ -1933,29 +1933,11 @@ a=sendrecv
+                         if (unpacked.isEmpty()) continue
+                         unpacked.reduce { all, frame -> all + frame }
+                     } else {
+-                        val ft = (dgramBuf[13].toUByte().toUInt() shr 7) or ((dgramBuf[12].toUByte().toUInt() and (7).toUInt()) shl 1)
+-                        Rlog.d(TAG, "Received RTP data (expecting AMR) ft is $ft")
+-
+-                        if(ft.toInt() != 7) continue
+-
+-                        // RTP header 12 byte
+-                        // AMR in RTP header 10 bits
+-                        // Packet size 32, FT=7
+-                        val baOs = ByteArrayOutputStream()
+-
+-                        baOs.write( ft.toInt() shl 3)
+-
+-                        var m = 0
+-                        // Warning: we should take good care counting the **bits** of the packet based on FT
+-                        for(i in 13 until dgram.length ) {
+-                            // Take 6 bits left, 2 bits right
+-                            val left = (dgramBuf[i].toUByte().toUInt().toInt() and 0x3f)  shl 2
+-                            val right = (dgramBuf[i + 1 ].toUByte().toUInt().toInt() shr 6) and 0x3
+-                            m++
+-                            baOs.write(left or right)
+-                        }
+-                        //Rlog.d(TAG, "Received RTP data of length ${dgram.length} $m")
+-                        baOs.toByteArray()
++                        // DTMF events share the stream and would be misread as speech
++                        if (pt == call.dtmfTrack) continue
++                        val unpacked = AmrNb.unpack(dgramBuf, 12, dgram.length - 12)
++                        if (unpacked.isEmpty()) continue
++                        unpacked.reduce { all, frame -> all + frame }
+                     }
+ 
+                     // Outputs left in the codec stop it from taking input, so never wait forever for an input buffer

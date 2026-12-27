@@ -2,7 +2,7 @@
 # Builds Floss IMS v67 from source with patches/floss-rfc3966-tel-uri.patch,
 # patches/floss-associated-uri.patch, and patches/floss-vowifi-iwlan.patch applied and prints
 # (stdout, last line) a directory holding the module's `system/` tree with the patched FlossIms.apk.
-# Any failure -> exit 1 (the caller falls back to the bundled, unpatched v67).
+# Any failure -> exit 1 (the caller stops the build).
 set -euo pipefail
 ROOT="$PWD"
 BASE_COMMIT="ee1e82fc2fa54ee3118b93aa91ce3c2a83e5b195"   # clangsdorff/ims "Bump versionCode to 67"
@@ -49,6 +49,9 @@ if [ -f "$AMRWB" ]; then
   log "applying $(basename "$AMRWB")"
   git apply --check "$AMRWB" >&2
   git apply "$AMRWB" >&2
+  # receive every AMR narrowband mode, not only 12.2k (builds on the AMR-WB patch)
+  log "applying floss-amr-nb-modes.patch"
+  git apply "$ROOT/patches/floss-amr-nb-modes.patch" >&2
   EXPECTED_VERSION="1.0-vk9"
 else
   EXPECTED_VERSION="1.0-vk7"
@@ -112,6 +115,9 @@ grep -qa "iwlanCapabilities" "$W/all.dex" \
   || { log "VoWiFi IWLAN capability patch not present in the built dex"; exit 1; }
 if [ -f "$AMRWB" ] && ! grep -qa "audio/amr-wb" "$W/all.dex"; then
   log "AMR-WB patch not present in the built dex"; exit 1
+fi
+if [ -f "$AMRWB" ] && ! grep -qa "me/phh/sip/AmrNb" "$W/all.dex"; then
+  log "AMR-NB modes patch not present in the built dex"; exit 1
 fi
 if grep -qa "No response to INVITE" "$W/all.dex"; then
   log "old INVITE timeout patch unexpectedly present in the built dex"; exit 1

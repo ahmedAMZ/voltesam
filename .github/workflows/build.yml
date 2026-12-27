@@ -55,6 +55,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           FLOSS_SOURCE: ${{ github.event.inputs.flossims || 'patched' }}
         run: |
+          set -o pipefail
           D=$(bash scripts/fetch_flossims.sh | tail -n 1)
           echo "dir=$D" >> "$GITHUB_OUTPUT"
           echo "Floss IMS from: $D"

@@ -36,7 +36,7 @@
 4. لو عملت tag بصيغة `v1.0.0` الزيب بيتنشر في **Releases**.
 
 الـ workflow بيعمل: فحص أمان (`scripts/check.py`) ← تثبيت JDK 17 وAndroid SDK وGradle ← بناء التطبيق ← تجميع الموديول. مفيش أي خطوة يدوية.
-الافتراضي `flossims = latest`. قبل الاستخدام `scripts/check_floss.py` بيتأكد (بـ aapt2) إن الإصدار الجديد مش بيطلب صلاحية مميّزة خارج الـ whitelist (وده اللي ممكن يعمل bootloop)، ولو فشل بيرجع لـ v67 المرفق. تقدر تختار `bundled` يدوياً.
+الافتراضي `flossims = patched`، ولو بناؤه فشل الـ workflow بيفشل. اختيار `latest` بيتأكد منه `scripts/check_floss.py` ولو فشل بيرجع لـ v67 المرفق، و`bundled` بينزّل v67 المرفق مباشرةً.
 
 **ملاحظة:** من إعدادات تطبيق Floss IMS نفسه، الخيارين اللي قلت إنهم بيثبّتوا VoLTE عندك ("Request IMS network" و"Force the presence of 4G Calling setting") لازم تكون ON؛ الموديول مش بيغيّرهم.
 
@@ -93,7 +93,7 @@ Floss IMS مبني على `phhusson/ims` (GPL-2.0)، والملفات الجاه
 - رقم إصدار Floss المعدّل: `1.0-vk3`.
 - تم حذف باتش `patches/floss-invite-timeout.patch` (مهلة الـ 8 ثواني والتحويل التلقائي إلى 3G/CS).
 - التوقيع بمفتاح platform الاختباري (نفس مفتاح بناء Floss الأصلي).
-- لو بناء النسخة المعدّلة فشل لأي سبب، الـ workflow بيرجع تلقائيًا لـ v67 الجاهز من غير تعديل (المديول بيتبني في كل الأحوال) — شوف سطر `falling back` في لوج الخطوة "Pick the Floss IMS files".
+- لو بناء النسخة المعدّلة فشل، الـ workflow بيفشل ومفيش موديول بينزل. لو عايز v67 من غير تعديل، شغّله يدويًا واختار `bundled`.
 - اختيار المصدر من تشغيل الـ workflow يدويًا: `patched` (الافتراضي) / `latest` / `bundled`.
 
 ## إصلاح صدى الصوت (audiofix) — v1.4.0

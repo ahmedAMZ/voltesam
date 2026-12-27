@@ -31,6 +31,16 @@ done
 
 is_mounted() { grep -q " $1 " /proc/mounts 2>/dev/null; }
 
+# Restarting audio cuts a running call: wait for it to end first.
+# telephony.registry covers Floss IMS calls too (1 = ringing, 2 = active).
+in_call() { dumpsys telephony.registry 2>/dev/null | grep -qE 'mCallState=[12]'; }
+wait_idle() {
+  in_call || return 0
+  log "call in progress: waiting before touching audio"
+  while in_call; do sleep 5; done
+  sleep 3
+}
+
 restart_audio() {
   setprop ctl.restart audioserver
   for h in $(getprop | sed -nE 's/.*init\.svc\.(.*audio-hal[^]]*).*/\1/p') vendor.audio-hal-2-0 audio-hal-2-0; do
@@ -125,7 +135,7 @@ verify_boot() {
   fi
   log "audio unhealthy after boot mount: $WHY -> rolling back"
   save_failure_logs
-  do_unmount; restart_audio
+  wait_idle; do_unmount; restart_audio
   sig > "$WORK/bad"; rm -f "$TRIES" "$WORK/early"
   return 1
 }
@@ -152,6 +162,7 @@ do_apply() {
   if [ -f "$WORK/bad" ] && [ "$(cat "$WORK/bad")" = "$S" ]; then
     log "this policy failed before; skipping (rm $WORK/bad to retry)"; return 1
   fi
+  wait_idle
   dumpsys media.audio_policy > "$WORK/before_dump.txt" 2>&1
   build_policy "$MERGED" || return 1
   log "built: $(tr '\n' ' ' < "$SUM")"
@@ -164,7 +175,7 @@ do_apply() {
   fi
   log "audio unhealthy after apply: $WHY -> rolling back"
   save_failure_logs
-  do_unmount; restart_audio
+  wait_idle; do_unmount; restart_audio
   echo "$S" > "$WORK/bad"
   return 1
 }
@@ -195,7 +206,7 @@ case "$1" in
   apply)  do_apply ;;
   boot)   do_boot ;;
   build)  build_policy "$MERGED" ;;   # used by scripts/test_audiofix.sh
-  revert) [ -n "$TARGET" ] && { do_unmount; restart_audio; log "reverted"; } ;;
+  revert) [ -n "$TARGET" ] && { wait_idle; do_unmount; restart_audio; log "reverted"; } ;;
   report) do_report ;;
   status)
     echo "target=$TARGET"; echo "sec=$([ -f "$SEC" ] && echo present || echo absent)"
