@@ -28,6 +28,8 @@
 2. سطّبه من تطبيق الـ root واعمل ريستارت.
 3. خلّي **Wi-Fi Calling** مفعّل من إعدادات الشريحة لو عايز VoWiFi.
 
+التحديثات بتظهر في صفحة الموديولات في تطبيق الـ root (من `v1.4.18`).
+
 مش محتاج تفعّل أي حاجة من Treble App. الموديول بيعطّل موديول `langsdorff_flossims` القديم لو موجود.
 
 ## الفحص
@@ -95,6 +97,8 @@ A **Magisk / KernelSU / APatch** module that brings **VoLTE and Wi-Fi Calling** 
 1. Download `VolteKeeper-vX.Y.Z.zip` from **Releases**.
 2. Flash it in your root manager and reboot.
 3. Turn on **Wi-Fi Calling** in the SIM settings if you want VoWiFi.
+
+From `v1.4.18`, updates show up on the modules page of your root manager.
 
 Nothing needs to be enabled in Treble App. An older `langsdorff_flossims` module is disabled automatically.
 

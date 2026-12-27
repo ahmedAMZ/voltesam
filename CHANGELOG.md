@@ -1,5 +1,11 @@
 # سجل التغييرات / Changelog
 
+## v1.4.18
+- تطبيق الـ root بيعرض إن فيه تحديث للموديول.
+
+**English**
+- The root manager now shows when a module update is available.
+
 ## v1.4.17 (Floss 1.0-vk10)
 - علامة الواي فاي في شاشة المكالمة لما تكون المكالمة على IWLAN (لسه ما اتجربتش).
 - تحديث التوثيق، ونشر Release تلقائي مع كل بناء.

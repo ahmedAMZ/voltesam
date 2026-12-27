@@ -1,6 +1,6 @@
 id=voltekeeper
 name=VoLTE Keeper (Floss IMS + watchdog)
-version=v1.4.17
-versionCode=24
+version=v1.4.18
+versionCode=25
 author=Ahmad
 description=VoLTE, HD voice & Wi-Fi Calling for GSI | مكالمات VoLTE وHD والواي فاي لرومات GSI (Patched Floss IMS + watchdog). Tested: Galaxy A05s, Vodafone EG.

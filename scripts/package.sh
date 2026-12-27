@@ -21,6 +21,11 @@ mkdir -p "$OUT/system/priv-app/VolteKeeper"
 cp "$APK" "$OUT/system/priv-app/VolteKeeper/VolteKeeper.apk"
 
 sed -i "s/^version=.*/version=v${VER}/; s/^versionCode=.*/versionCode=${CODE}/" "$OUT/module.prop"
+# Root managers read this to offer updates. Set only on GitHub, where the repository name is known.
+if [ -n "${GITHUB_REPOSITORY:-}" ]; then
+  sed -i '/^updateJson=/d' "$OUT/module.prop"
+  printf '\nupdateJson=https://github.com/%s/releases/latest/download/update.json\n' "$GITHUB_REPOSITORY" >> "$OUT/module.prop"
+fi
 chmod 755 "$OUT/service.sh" "$OUT/customize.sh" "$OUT/audiofix.sh" "$OUT/post-fs-data.sh"
 
 ZIP="build/VolteKeeper-v${VER}.zip"
