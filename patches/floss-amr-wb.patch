@@ -1,18 +1,18 @@
 diff --git a/app/build.gradle b/app/build.gradle
-index 671fccc..5585c76 100644
+index f08a6b8..b77c915 100644
 --- a/app/build.gradle
 +++ b/app/build.gradle
 @@ -12,7 +12,7 @@ android {
          minSdk 32
          targetSdk 33
          versionCode 67
--        versionName "1.0-vk5"
-+        versionName "1.0-vk6"
+-        versionName "1.0-vk7"
++        versionName "1.0-vk8"
  
          testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
          /*externalNativeBuild {
 diff --git a/app/src/main/java/me/phh/ims/PhhMmTelFeature.kt b/app/src/main/java/me/phh/ims/PhhMmTelFeature.kt
-index f6bd3f5..30d6c44 100644
+index d56e44e..d9ff119 100644
 --- a/app/src/main/java/me/phh/ims/PhhMmTelFeature.kt
 +++ b/app/src/main/java/me/phh/ims/PhhMmTelFeature.kt
 @@ -53,6 +53,16 @@ class PhhMmTelFeature(val slotId: Int) : PhhMmTelFeatureProtected(slotId) {
@@ -32,7 +32,7 @@ index f6bd3f5..30d6c44 100644
      override fun createCallSession(profile: ImsCallProfile): ImsCallSessionImplBase {
          Rlog.d(TAG, "$slotId createCallSession")
          return object: ImsCallSessionImplBase() {
-@@ -67,6 +77,11 @@ class PhhMmTelFeature(val slotId: Int) : PhhMmTelFeatureProtected(slotId) {
+@@ -77,6 +87,11 @@ class PhhMmTelFeature(val slotId: Int) : PhhMmTelFeatureProtected(slotId) {
                  return mCallProfile
              }
  
@@ -44,7 +44,7 @@ index f6bd3f5..30d6c44 100644
              override fun close() {
                  Rlog.d(TAG, "Closing call")
              }
-@@ -87,7 +102,8 @@ class PhhMmTelFeature(val slotId: Int) : PhhMmTelFeatureProtected(slotId) {
+@@ -97,7 +112,8 @@ class PhhMmTelFeature(val slotId: Int) : PhhMmTelFeatureProtected(slotId) {
                  sipHandler.onOutgoingCallProgress = { statusCode, localRingback ->
                      if (statusCode in 180..189) {
                          if (outgoingState == State.INITIATED) outgoingState = State.ESTABLISHING
@@ -54,7 +54,7 @@ index f6bd3f5..30d6c44 100644
                          // The framework plays its own ringback only while the audio direction is inactive
                          callListener?.callSessionProgressing(ImsStreamMediaProfile(
                              media.audioQuality,
-@@ -99,7 +115,8 @@ class PhhMmTelFeature(val slotId: Int) : PhhMmTelFeatureProtected(slotId) {
+@@ -109,7 +125,8 @@ class PhhMmTelFeature(val slotId: Int) : PhhMmTelFeatureProtected(slotId) {
                          ))
                      } else if (statusCode == 200) {
                          outgoingState = State.ESTABLISHED
@@ -64,7 +64,7 @@ index f6bd3f5..30d6c44 100644
                      }
                  }
                  sipHandler.call(callee)
-@@ -262,7 +279,8 @@ class PhhMmTelFeature(val slotId: Int) : PhhMmTelFeatureProtected(slotId) {
+@@ -272,7 +289,8 @@ class PhhMmTelFeature(val slotId: Int) : PhhMmTelFeatureProtected(slotId) {
              val callProfile = ImsCallProfile(ImsCallProfile.SERVICE_TYPE_NORMAL, ImsCallProfile.CALL_TYPE_VOICE,
                  Bundle(),
                  ImsStreamMediaProfile(
@@ -169,7 +169,7 @@ index 0000000..a262810
 +    }
 +}
 diff --git a/app/src/main/java/me/phh/sip/SipHandler.kt b/app/src/main/java/me/phh/sip/SipHandler.kt
-index 05643b4..b72f640 100644
+index d6147f7..b86965d 100644
 --- a/app/src/main/java/me/phh/sip/SipHandler.kt
 +++ b/app/src/main/java/me/phh/sip/SipHandler.kt
 @@ -1056,12 +1056,12 @@ m=audio ${call.rtpSocket.localPort} RTP/AVP ${allTracks.joinToString(" ")}
@@ -212,7 +212,7 @@ index 05643b4..b72f640 100644
      // RFC 3261 12.1.2: a UAC builds the dialog route set from Record-Route in reverse order
      private fun uacRouteSet(resp: SipResponse): SipHeadersMap =
          mapOf("route" to resp.headers.getOrDefault("record-route", emptyList())
-@@ -1185,7 +1192,7 @@ a=sendrecv
+@@ -1195,7 +1202,7 @@ a=sendrecv
              var encoder: MediaCodec? = null
              var audioRecord: AudioRecord? = null
              try {
@@ -221,9 +221,27 @@ index 05643b4..b72f640 100644
                  encodeCall(call, encoder) { audioRecord = it }
              } catch (e: Exception) {
                  if (!callStopped.get()) Rlog.e(TAG, "Encode thread failed", e)
-@@ -1200,13 +1207,17 @@ a=sendrecv
-     private fun encodeCall(call: Call, encoder: MediaCodec, onRecord: (AudioRecord) -> Unit) {
-         var sequenceNumber = 0
+@@ -1215,7 +1222,7 @@ a=sendrecv
+         var dtmfTimestamp = 0
+ 
+         // While a digit is pending its event packets take the place of audio frames
+-        fun sendDtmfInstead(audioTimestamp: Int, unitsPerFrame: Int): Boolean {
++        fun sendDtmfInstead(audioTimestamp: Int): Boolean {
+             if (dtmfEvent < 0) {
+                 dtmfEvent = dtmfQueue.poll() ?: return false
+                 dtmfPacket = 0
+@@ -1224,7 +1231,7 @@ a=sendrecv
+             // 8 packets (160 ms) while the key is down, the end packet 3 times, then a short pause
+             if (dtmfPacket < 11) {
+                 val end = dtmfPacket >= 8
+-                val duration = minOf(dtmfPacket + 1, 8) * unitsPerFrame
++                val duration = minOf(dtmfPacket + 1, 8) * (call.dtmfRate / 50)
+                 val buf = listOf(
+                     0x80, (if (dtmfPacket == 0) 0x80 else 0) or call.dtmfTrack,
+                     (sequenceNumber shr 8), (sequenceNumber and 0xff),
+@@ -1239,13 +1246,17 @@ a=sendrecv
+             return true
+         }
  
 -        val mediaFormat = MediaFormat.createAudioFormat("audio/3gpp", 8000, 1)
 -        mediaFormat.setInteger(MediaFormat.KEY_BIT_RATE, 12200)
@@ -242,7 +260,7 @@ index 05643b4..b72f640 100644
              Thread.sleep(20)
              val rtpHeader = listOf(
                  // RTP
-@@ -1218,7 +1229,9 @@ a=sendrecv
+@@ -1257,7 +1268,9 @@ a=sendrecv
              )
              val amrNothing = listOf(0x77, 0xc0) // CMR = 12.2kbps, F=0, FT=15=No TX/No RX, Q=1
  
@@ -253,7 +271,7 @@ index 05643b4..b72f640 100644
  
              val dgramPacket =
                  DatagramPacket(buf, buf.size, call.rtpRemoteAddr, call.rtpRemotePort)
-@@ -1233,16 +1246,16 @@ a=sendrecv
+@@ -1272,16 +1285,16 @@ a=sendrecv
          // MODE_IN_COMMUNICATION; g_call_state=1 stops it. Other HALs ignore the key.
          ctxt.getSystemService(AudioManager::class.java).setParameters("g_call_state=1")
  
@@ -274,7 +292,7 @@ index 05643b4..b72f640 100644
          val bufferSize = (minBufferSize + frameBytes - 1) / frameBytes * frameBytes
          val buffer = ByteArray(bufferSize)
          val outBufInfo = MediaCodec.BufferInfo()
-@@ -1277,7 +1290,23 @@ a=sendrecv
+@@ -1316,12 +1329,32 @@ a=sendrecv
                  encoder.releaseOutputBuffer(outBufIdx, false)
  
                  var bufPos = 0
@@ -283,6 +301,10 @@ index 05643b4..b72f640 100644
 +                    val frameSize = AmrWb.storageSize(encoderData[bufPos]) ?: break
 +                    if (bufPos + frameSize > outBufInfo.size) break
 +                    val timestamp = sequenceNumber * samplesPerFrame
++                    if (sendDtmfInstead(timestamp)) {
++                        bufPos += frameSize
++                        continue
++                    }
 +                    val header = listOf(
 +                        0x80, ( if(firstPacket) 0x80 else 0 ) or call.amrTrack,
 +                        (sequenceNumber shr 8), (sequenceNumber and 0xff),
@@ -299,7 +321,13 @@ index 05643b4..b72f640 100644
                      val frameSize = 32 // Read from encoderData[0]
  
                      // Every 20ms, at 8kHz, we have 160 samples
-@@ -1499,7 +1528,10 @@ a=sendrecv
+                     val timestamp = sequenceNumber * 160
+-                    if (sendDtmfInstead(timestamp, 160)) {
++                    if (sendDtmfInstead(timestamp)) {
+                         bufPos += frameSize
+                         continue
+                     }
+@@ -1542,7 +1575,10 @@ a=sendrecv
              val amrTrackDesc = "fmtp:97 mode-change-capability=2;octet-align=0;max-red=0"
              val dtmfTrack = 100
              val dtmfTrackDesc = "fmtp:100 0-15"
@@ -311,7 +339,7 @@ index 05643b4..b72f640 100644
  
              val ipType = if(localAddr is Inet6Address) "IP6" else "IP4"
  
-@@ -1518,8 +1550,12 @@ b=RS:0
+@@ -1561,8 +1597,12 @@ b=RS:0
  b=RR:0
  a=ptime:20
  a=maxptime:240
@@ -324,7 +352,7 @@ index 05643b4..b72f640 100644
  a=fmtp:$amrTrack mode-change-capability=2;octet-align=0;max-red=0
  a=fmtp:$dtmfTrack 0-15
  a=curr:qos local none
-@@ -1667,12 +1703,33 @@ a=sendrecv
+@@ -1710,12 +1750,33 @@ a=sendrecv
                  }
                  val rtpRemotePort = sdpElement("m")!!.split(" ")[1]
                  val rtpRemoteAddr = InetAddress.getByName(sdpElement("c")!!.split(" ")[2])
@@ -362,7 +390,7 @@ index 05643b4..b72f640 100644
                      // Update from/to/call-id based on the response we got to include the remote tag
                      callHeaders = myHeaders - "require" - "content-type" + ("from" to resp.headers["from"]!!) + ("to" to resp.headers["to"]!!) + ("call-id" to resp.headers["call-id"]!!) + uacRouteSet(resp),
                      remoteTarget = remoteTarget(resp),
-@@ -1783,7 +1840,11 @@ a=sendrecv
+@@ -1826,7 +1887,11 @@ a=sendrecv
      }
  
      fun callDecodeThread(waitForAnswer: Boolean = false) {
@@ -375,7 +403,7 @@ index 05643b4..b72f640 100644
          // Receiving thread
          thread(name = "rtp-decode") {
              var audioTrack: AudioTrack? = null
-@@ -1799,12 +1860,12 @@ a=sendrecv
+@@ -1842,12 +1907,12 @@ a=sendrecv
                      rtpSocket.soTimeout = 0
                      if (callStopped.get()) return@thread
                  }
@@ -392,7 +420,7 @@ index 05643b4..b72f640 100644
                  decoder.configure(mediaFormat, null, null, 0)
                  decoder.start()
  
-@@ -1819,35 +1880,43 @@ a=sendrecv
+@@ -1862,35 +1927,43 @@ a=sendrecv
                      val pt = dgramBuf[1].toUByte().toInt() and 0x7f
                      Rlog.d(TAG, "Received RTP data is length ${dgram.length} pt is $pt")
  
@@ -458,7 +486,7 @@ index 05643b4..b72f640 100644
                          inBuf.clear()
                          inBuf.put(data)
                          decoder.queueInputBuffer(inBufIndex, 0, data.size, 0, 0)
-@@ -1895,7 +1964,8 @@ a=sendrecv
+@@ -1938,7 +2011,8 @@ a=sendrecv
      }
  
      private fun audioAnswerSdp(owner: String, port: Int, amrTrack: Int, amrTrackDesc: String,
@@ -468,7 +496,7 @@ index 05643b4..b72f640 100644
          val ipType = if(socket.gLocalAddr() is Inet6Address) "IP6" else "IP4"
          val allTracks = listOf(amrTrack, dtmfTrack).sorted()
          return """
-@@ -1915,7 +1985,7 @@ a=$amrTrackDesc
+@@ -1958,7 +2032,7 @@ a=$amrTrackDesc
  a=ptime:20
  a=maxptime:240
  a=$dtmfTrackDesc
@@ -477,7 +505,7 @@ index 05643b4..b72f640 100644
  a=fmtp:$dtmfTrack 0-15
  ${qosLines}a=sendrecv
                         """.trim().sdpLines()
-@@ -1957,7 +2027,7 @@ ${qosLines}a=sendrecv
+@@ -2000,7 +2074,7 @@ ${qosLines}a=sendrecv
              statusCode = 200,
              statusString = "OK",
              headersParam = headers,
@@ -486,7 +514,7 @@ index 05643b4..b72f640 100644
          )
          send(reply)
          return 0
-@@ -2056,11 +2126,24 @@ ${qosLines}a=sendrecv
+@@ -2099,11 +2173,24 @@ ${qosLines}a=sendrecv
  
          // Look for an AMR/8000 mode
          // TODO: Select which one? SFR has two, one with mode-set=7 one without it. This would require reading the fmtp lines
@@ -513,7 +541,7 @@ index 05643b4..b72f640 100644
  
          // destination is sip:<owner>@realm, extract owner
          val owner = request.destination.substringAfter("sip:").substringBefore("@")
-@@ -2072,7 +2155,8 @@ ${qosLines}a=sendrecv
+@@ -2115,7 +2202,8 @@ ${qosLines}a=sendrecv
          incomingInvite = request
          onIncomingCall?.invoke(Object(), m, mapOf(
              "call-id" to callId,
@@ -523,7 +551,7 @@ index 05643b4..b72f640 100644
  
          worker("incoming-call", ::dropCall) {
              // Need to sleep a bit so that our 100 Trying is sent first. Kinda weird.
-@@ -2091,7 +2175,7 @@ ${qosLines}a=sendrecv
+@@ -2134,7 +2222,7 @@ ${qosLines}a=sendrecv
              val contactTel =
                  """<sip:$myTel@$local;transport=tcp>;expires=600000;+sip.instance="$sipInstance";+g.3gpp.icsi-ref="urn%3Aurn-7%3A3gpp-service.ims.icsi.mmtel";+g.3gpp.smsip;audio"""
              val mySeqCounter = reliableSequenceCounter++
@@ -532,7 +560,7 @@ index 05643b4..b72f640 100644
  
              val myHeaders = commonHeaders +
                  """
-@@ -2117,6 +2201,8 @@ ${qosLines}a=sendrecv
+@@ -2160,6 +2248,8 @@ ${qosLines}a=sendrecv
                  rtpSocket =  rtpSocket,
                  sdp = mySdp,
                  hasEarlyMedia = hasEarlyMedia,

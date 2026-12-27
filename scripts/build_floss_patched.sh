@@ -36,7 +36,8 @@ git submodule update --init --recursive --quiet >&2
 for p in \
   "$ROOT/patches/floss-rfc3966-tel-uri.patch" \
   "$ROOT/patches/floss-associated-uri.patch" \
-  "$ROOT/patches/floss-vowifi-iwlan.patch"
+  "$ROOT/patches/floss-vowifi-iwlan.patch" \
+  "$ROOT/patches/floss-dtmf.patch"
 do
   log "applying $(basename "$p")"
   git apply --check "$p" >&2
@@ -48,9 +49,9 @@ if [ -f "$AMRWB" ]; then
   log "applying $(basename "$AMRWB")"
   git apply --check "$AMRWB" >&2
   git apply "$AMRWB" >&2
-  EXPECTED_VERSION="1.0-vk6"
+  EXPECTED_VERSION="1.0-vk8"
 else
-  EXPECTED_VERSION="1.0-vk5"
+  EXPECTED_VERSION="1.0-vk7"
 fi
 
 echo "sdk.dir=$ANDROID_HOME" > local.properties
