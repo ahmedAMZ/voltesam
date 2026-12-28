@@ -1,5 +1,11 @@
 # سجل التغييرات / Changelog
 
+## v1.4.23 (تجريبي)
+- تقليل تقطيع الصوت المستقبَل: jitter buffer، وbuffer أكبر للسماعة، وأولوية أعلى لـ threads الصوت.
+
+**English**
+- Experimental: less choppy incoming audio (jitter buffer, larger playback buffer, audio thread priority).
+
 ## v1.4.22 (تجريبي)
 - رسالة على الشاشة لما الشخص اللي بتتصل بيه يكون معاه مكالمة تانية.
 

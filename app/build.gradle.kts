@@ -11,8 +11,8 @@ android {
         applicationId = "com.ahmad.voltekeeper"
         minSdk = 33
         targetSdk = 35
-        versionCode = 29
-        versionName = "1.4.22"
+        versionCode = 30
+        versionName = "1.4.23"
     }
 
     buildTypes {

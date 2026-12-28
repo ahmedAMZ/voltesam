@@ -89,6 +89,12 @@ if [ -f "$AMRWB" ]; then
   fi
 fi
 
+# Smoother call audio: jitter buffer, bigger AudioTrack buffer, audio thread priority
+if [ -f "$AMRWB" ]; then
+  log "applying audio jitter buffer"
+  python3 "$ROOT/scripts/apply_audio_jitter.py" "$PWD" >&2
+fi
+
 echo "sdk.dir=$ANDROID_HOME" > local.properties
 chmod +x gradlew
 # Floss is written against a hidden-API android.jar (app/libs) that must win over the public SDK jar.
@@ -156,6 +162,9 @@ if [ -f "$AMRWB" ] && ! grep -qa "me/phh/log/Rlog" "$W/all.dex"; then
 fi
 if grep -qa "No response to INVITE" "$W/all.dex"; then
   log "old INVITE timeout patch unexpectedly present in the built dex"; exit 1
+fi
+if [ -f "$AMRWB" ] && ! grep -qa "me/phh/sip/JitterBuffer" "$W/all.dex"; then
+  log "jitter buffer not present in the built dex"; exit 1
 fi
 unzip -l "$W/FlossIms.apk" | grep -q "librnnoise_jni.so" || { log "rnnoise lib missing"; exit 1; }
 
