@@ -111,6 +111,13 @@ if [ -f "$AMRWB" ]; then
   python3 "$ROOT/scripts/apply_call_volume.py" "$PWD" >&2
 fi
 
+# Stamp each build so the installed version shows which build it is (e.g. 1.0-vk13-b42).
+# Patches only bump the base name; the suffix is the CI run number, or a UTC time outside CI.
+BUILD_STAMP="${GITHUB_RUN_NUMBER:-$(date -u +%Y%m%d%H%M)}"
+sed -i -E "s/versionName \"[^\"]*\"/versionName \"${EXPECTED_VERSION}-b${BUILD_STAMP}\"/" app/build.gradle
+grep -q "versionName \"${EXPECTED_VERSION}-b${BUILD_STAMP}\"" app/build.gradle || { log "could not stamp versionName"; exit 1; }
+log "versionName set to ${EXPECTED_VERSION}-b${BUILD_STAMP}"
+
 echo "sdk.dir=$ANDROID_HOME" > local.properties
 chmod +x gradlew
 # Floss is written against a hidden-API android.jar (app/libs) that must win over the public SDK jar.
@@ -156,7 +163,7 @@ log "zipalign + sign with the AOSP test platform key (same key as the stock Flos
 log "sanity checks on the result"
 "$BT/aapt2" dump badging "$W/FlossIms.apk" | grep -q "package: name='com.langsdorff.flossims'" \
   || { log "unexpected package name"; exit 1; }
-"$BT/aapt2" dump badging "$W/FlossIms.apk" | grep -q "versionName='$EXPECTED_VERSION'" \
+"$BT/aapt2" dump badging "$W/FlossIms.apk" | grep -q "versionName='$EXPECTED_VERSION-b" \
   || { log "unexpected versionName (expected $EXPECTED_VERSION)"; exit 1; }
 unzip -p "$W/FlossIms.apk" 'classes*.dex' > "$W/all.dex"
 grep -qa "stripSeparators" "$W/all.dex" \
