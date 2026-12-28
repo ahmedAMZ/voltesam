@@ -1,5 +1,11 @@
 # سجل التغييرات / Changelog
 
+## v2.0.1 (تجريبي)
+- رفع بسيط لصوت المكالمات في VoLTE والواي فاي (3 dB افتراضياً) مع limiter يمنع التشويش. بيتطبق على السماعة والسماعة الخارجية والسماعات السلكية فقط، ومفيش تأثير على الرنين أو البلوتوث. للتحكم: `setprop persist.voltekeeper.call_boost_db 0` يرجّعه زي ما كان، ويتقبل من 0 لـ 6.
+
+**English**
+- Slightly louder call audio on VoLTE and Wi-Fi calls (3 dB by default) with a limiter against clipping. Applies to earpiece, speaker and wired headsets only; ringtones and Bluetooth are not touched. Control: `setprop persist.voltekeeper.call_boost_db 0` restores the old level; range 0 to 6.
+
 ## v2.0.0 (تجريبي)
 - أزرار الصوت بقت تعلي وتوطي في مكالمات VoLTE ومكالمات الواي فاي.
 

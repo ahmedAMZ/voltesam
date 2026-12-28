@@ -52,6 +52,7 @@ su -c 'logcat -d -b main,radio | grep -E "PHH |VolteKeeper" | tail -n 200'
 | `setprop persist.voltekeeper.level 0` | مراقبة بس (ريستارت بعدها). `1` + carrier config، `2` كامل (الافتراضي) |
 | `setprop persist.voltekeeper.wfc 0` | إيقاف تعديلات VoWiFi |
 | `setprop persist.voltekeeper.generic_apn 0` | عدم إضافة APN افتراضي للشبكات التانية |
+| `setprop persist.voltekeeper.call_boost_db 0` | صوت المكالمات: 0 يلغي الرفع (الافتراضي 3 dB، الحد 6) |
 | `sh /data/adb/modules/voltekeeper/audiofix.sh status` | حالة إصلاح الصدى |
 
 ## البناء
