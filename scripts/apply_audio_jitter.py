@@ -33,31 +33,6 @@ edit("minBufferSize, AudioTrack.MODE_STREAM)",
      "                val jitter = JitterBuffer(rtpSocket, call.amrTrack, sampleRate)")
 edit("rtpSocket.receive(dgram)", "jitter.take(dgram)")
 
-# Louder received voice: off by default, persist.voltekeeper.gain in millibels (600 = +6 dB).
-# A device that refuses the effect keeps the normal volume.
-edit("var audioTrack: AudioTrack? = null",
-     "var audioTrack: AudioTrack? = null\n"
-     "            var louder: android.media.audiofx.LoudnessEnhancer? = null")
-edit("audioTrack.setStartThresholdInFrames(sampleRate / 50 * 3)\n",
-     "audioTrack.setStartThresholdInFrames(sampleRate / 50 * 3)\n"
-     "                runCatching {\n"
-     "                    val gain = (Class.forName(\"android.os.SystemProperties\")\n"
-     "                        .getMethod(\"getInt\", String::class.java, Int::class.javaPrimitiveType)\n"
-     "                        .invoke(null, \"persist.voltekeeper.gain\", 0) as Int).coerceIn(0, 1200)\n"
-     "                    if (gain > 0) louder = android.media.audiofx.LoudnessEnhancer(audioTrack.audioSessionId)\n"
-     "                        .apply { setTargetGain(gain); enabled = true }\n"
-     "                }.onFailure { Rlog.w(TAG, \"Loudness boost unavailable: $it\") }\n")
-edit("audioTrack?.let { runCatching { it.stop() }; it.release() }",
-     "louder?.release()\n"
-     "                audioTrack?.let { runCatching { it.stop() }; it.release() }")
-
-# Samsung's call flag is off by default (volume keys test); persist.voltekeeper.gcs=1 sends it again (reboot after changing)
-edit('ctxt.getSystemService(AudioManager::class.java).setParameters("g_call_state=1")',
-     'if (Class.forName("android.os.SystemProperties")\n'
-     '                .getMethod("get", String::class.java, String::class.java)\n'
-     '                .invoke(null, "persist.voltekeeper.gcs", "0") == "1")\n'
-     '            ctxt.getSystemService(AudioManager::class.java).setParameters("g_call_state=1")')
-
 f.write_text(code)
 shutil.copy(pathlib.Path(__file__).parent / "floss/JitterBuffer.kt", src / "JitterBuffer.kt")
 print("audio jitter: applied")

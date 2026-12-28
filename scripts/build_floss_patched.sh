@@ -93,6 +93,9 @@ fi
 if [ -f "$AMRWB" ]; then
   log "applying audio jitter buffer"
   python3 "$ROOT/scripts/apply_audio_jitter.py" "$PWD" >&2
+  # volume keys on VoLTE / Wi-Fi calls
+  log "applying call volume"
+  python3 "$ROOT/scripts/apply_call_volume.py" "$PWD" >&2
 fi
 
 echo "sdk.dir=$ANDROID_HOME" > local.properties
@@ -165,6 +168,9 @@ if grep -qa "No response to INVITE" "$W/all.dex"; then
 fi
 if [ -f "$AMRWB" ] && ! grep -qa "me/phh/sip/JitterBuffer" "$W/all.dex"; then
   log "jitter buffer not present in the built dex"; exit 1
+fi
+if [ -f "$AMRWB" ] && ! grep -qa "me/phh/sip/CallVolume" "$W/all.dex"; then
+  log "call volume not present in the built dex"; exit 1
 fi
 unzip -l "$W/FlossIms.apk" | grep -q "librnnoise_jni.so" || { log "rnnoise lib missing"; exit 1; }
 

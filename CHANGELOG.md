@@ -1,18 +1,10 @@
 # سجل التغييرات / Changelog
 
-## v1.4.25 (تجريبي)
-- تجربة إصلاح أزرار الصوت: `g_call_state` بقى مقفول افتراضياً، و`persist.voltekeeper.gcs=1` بيرجّعه.
-- تعلية الصوت بقت مقفولة افتراضياً.
+## v2.0.0 (تجريبي)
+- أزرار الصوت بقت تعلي وتوطي في مكالمات VoLTE ومكالمات الواي فاي.
 
 **English**
-- Volume keys test: `g_call_state` is no longer sent by default; `persist.voltekeeper.gcs=1` restores it.
-- The loudness boost is now off by default.
-
-## v1.4.24 (تجريبي)
-- تعلية صوت الطرف التاني حوالي 6dB.
-
-**English**
-- Experimental: received voice about 6 dB louder.
+- The volume keys now work on VoLTE and Wi-Fi calls.
 
 ## v1.4.23 (تجريبي)
 - تقليل تقطيع الصوت المستقبَل: jitter buffer، وbuffer أكبر للسماعة، وأولوية أعلى لـ threads الصوت.
