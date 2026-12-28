@@ -33,24 +33,6 @@ edit("minBufferSize, AudioTrack.MODE_STREAM)",
      "                val jitter = JitterBuffer(rtpSocket, call.amrTrack, sampleRate)")
 edit("rtpSocket.receive(dgram)", "jitter.take(dgram)")
 
-# Louder received voice: +6 dB by default, persist.voltekeeper.gain in millibels (0 = off).
-# A device that refuses the effect keeps the normal volume.
-edit("var audioTrack: AudioTrack? = null",
-     "var audioTrack: AudioTrack? = null\n"
-     "            var louder: android.media.audiofx.LoudnessEnhancer? = null")
-edit("audioTrack.setStartThresholdInFrames(sampleRate / 50 * 3)\n",
-     "audioTrack.setStartThresholdInFrames(sampleRate / 50 * 3)\n"
-     "                runCatching {\n"
-     "                    val gain = (Class.forName(\"android.os.SystemProperties\")\n"
-     "                        .getMethod(\"getInt\", String::class.java, Int::class.javaPrimitiveType)\n"
-     "                        .invoke(null, \"persist.voltekeeper.gain\", 600) as Int).coerceIn(0, 1200)\n"
-     "                    if (gain > 0) louder = android.media.audiofx.LoudnessEnhancer(audioTrack.audioSessionId)\n"
-     "                        .apply { setTargetGain(gain); enabled = true }\n"
-     "                }.onFailure { Rlog.w(TAG, \"Loudness boost unavailable: $it\") }\n")
-edit("audioTrack?.let { runCatching { it.stop() }; it.release() }",
-     "louder?.release()\n"
-     "                audioTrack?.let { runCatching { it.stop() }; it.release() }")
-
 f.write_text(code)
 shutil.copy(pathlib.Path(__file__).parent / "floss/JitterBuffer.kt", src / "JitterBuffer.kt")
 print("audio jitter: applied")
