@@ -102,6 +102,18 @@ if [ -f "$ROOT/patches/floss-ut-xcap.patch" ]; then
   git apply "$ROOT/patches/floss-ut-xcap.patch" >&2
 fi
 
+# Call waiting fixes: safer incoming INVITE handling, prevent currentCall overwrite race,
+# preserve hold state on re-INVITE, avoid bogus resume on reject/terminate, drop all calls on reconnect.
+if [ -f "$ROOT/patches/floss-call-waiting.patch" ] \
+  && [ -f "$ROOT/patches/floss-call-waiting-hold.patch" ] \
+  && [ -f "$ROOT/patches/floss-ut-xcap.patch" ] \
+  && [ -f "$ROOT/patches/floss-call-waiting-fix.patch" ]; then
+  log "applying floss-call-waiting-fix.patch"
+  git apply --check "$ROOT/patches/floss-call-waiting-fix.patch" >&2
+  git apply "$ROOT/patches/floss-call-waiting-fix.patch" >&2
+  EXPECTED_VERSION="1.0-vk14"
+fi
+
 # Smoother call audio: jitter buffer, bigger AudioTrack buffer, audio thread priority
 if [ -f "$AMRWB" ]; then
   log "applying audio jitter buffer"
@@ -184,6 +196,9 @@ if [ -f "$AMRWB" ] && ! grep -qa "me/phh/sip/JitterBuffer" "$W/all.dex"; then
 fi
 if [ -f "$AMRWB" ] && ! grep -qa "me/phh/sip/CallVolume" "$W/all.dex"; then
   log "call volume not present in the built dex"; exit 1
+fi
+if [ -f "$ROOT/patches/floss-call-waiting-fix.patch" ] && ! grep -qa "Incoming waiting INVITE" "$W/all.dex"; then
+  log "call waiting fix patch not present in the built dex"; exit 1
 fi
 unzip -l "$W/FlossIms.apk" | grep -q "librnnoise_jni.so" || { log "rnnoise lib missing"; exit 1; }
 

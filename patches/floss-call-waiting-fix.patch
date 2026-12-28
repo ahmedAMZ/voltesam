@@ -1,0 +1,295 @@
+diff --git a/app/build.gradle b/app/build.gradle
+index 745802c..a1db0c5 100644
+--- a/app/build.gradle
++++ b/app/build.gradle
+@@ -12,7 +12,7 @@ android {
+         minSdk 32
+         targetSdk 33
+         versionCode 67
+-        versionName "1.0-vk13"
++        versionName "1.0-vk14"
+ 
+         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+         /*externalNativeBuild {
+diff --git a/app/src/main/java/me/phh/ims/PhhMmTelFeature.kt b/app/src/main/java/me/phh/ims/PhhMmTelFeature.kt
+index 5b205f4..d6fcbfd 100644
+--- a/app/src/main/java/me/phh/ims/PhhMmTelFeature.kt
++++ b/app/src/main/java/me/phh/ims/PhhMmTelFeature.kt
+@@ -475,9 +475,12 @@ class PhhMmTelFeature(val slotId: Int) : PhhMmTelFeatureProtected(slotId) {
+ 
+                 override fun accept(callType: Int, profile: ImsStreamMediaProfile) {
+                     Rlog.d(TAG, "Accepting call with profile $profile")
+-                    sipHandler.acceptCall(sipCallId)
+-                    mState = State.ESTABLISHED
+-                    callListener?.callSessionInitiated(callProfile)
++                    sipHandler.acceptCall(sipCallId) { ok ->
++                        if (ok) {
++                            mState = State.ESTABLISHED
++                            callListener?.callSessionInitiated(callProfile)
++                        }
++                    }
+                 }
+ 
+                 override fun deflect(deflectNumber: String?) {
+diff --git a/app/src/main/java/me/phh/sip/SipHandler.kt b/app/src/main/java/me/phh/sip/SipHandler.kt
+index cd3711c..2891e1a 100644
+--- a/app/src/main/java/me/phh/sip/SipHandler.kt
++++ b/app/src/main/java/me/phh/sip/SipHandler.kt
+@@ -466,7 +466,7 @@ class SipHandler(val ctxt: Context, val slotId: Int) {
+         if (stopped) return
+         imsReady = false
+         myHandler.removeCallbacks(keepalive)
+-        if (activeCallId != null) {
++        while (activeCallId != null) {
+             Rlog.w(TAG, "Connection lost during a call")
+             dropCall()
+         }
+@@ -1527,25 +1527,41 @@ a=sendrecv
+         }
+     }
+ 
+-    fun acceptCall() {
++    fun acceptCall(done: (Boolean) -> Unit = {}) {
+         val state = media
+-        worker("accept-call", ::dropCall) {
+-            Rlog.d(TAG, "Accepting call")
++        val newId = activeCallId
++        worker("accept-call", {
++            if (activeCallId == newId) dropCall()
++            done(false)
++        }) {
++            Rlog.d(TAG, "Accepting call $newId")
+             // Call waiting: the call that was already up goes on hold before this one is answered.
+-            // Until now it kept running, so it is not frozen while the new call rings.
+             val waiting = parked.firstOrNull()
+-            val newId = activeCallId
+             if (waiting != null && newId != null && !waiting.media.held.get()) {
+-                val held = holdAndWait(waiting.id, true)
+-                // holdAndWait made the held call current; bring the new call back
+-                select(newId)
++                val held = try {
++                    holdAndWait(waiting.id, true)
++                } finally {
++                    // holdAndWait made the held call current; always bring the new call back
++                    select(newId, resumeIfHeld = false)
++                }
+                 if (!held) {
+                     Rlog.w(TAG, "Network did not hold ${waiting.id}, rejecting $newId")
+                     rejectCall()
++                    done(false)
+                     return@worker
+                 }
+             }
+-            val call = currentCall!!
++            // User can tap Answer during the incoming worker's initial 500 ms sleep
++            var waited = 0
++            while (activeCallId == newId && currentCall == null && waited < 30) {
++                Thread.sleep(50)
++                waited++
++            }
++            val call = currentCall.takeIf { activeCallId == newId } ?: run {
++                Rlog.w(TAG, "No active call state for $newId when accepting")
++                done(false)
++                return@worker
++            }
+             val myHeaders = call.callHeaders
+             val myHeaders3 = myHeaders - "rseq" - "security-verify" + """
+                 Session-Expires: 900;refresher=uas
+@@ -1565,10 +1581,12 @@ a=sendrecv
+                 )
+             if (!send(msg3)) {
+                 dropCall()
++                done(false)
+                 return@worker
+             }
+ 
+             state.started.set(true)
++            done(true)
+         }
+     }
+ 
+@@ -2154,7 +2172,7 @@ a=sendrecv
+         Slot(it, currentCall, incomingInvite, outgoingInvite, outgoingRtpSocket, media)
+     }
+ 
+-    private fun restore(slot: Slot) {
++    private fun restore(slot: Slot, resumeIfHeld: Boolean = true) {
+         activeCallId = slot.id
+         currentCall = slot.call
+         incomingInvite = slot.inInvite
+@@ -2162,9 +2180,11 @@ a=sendrecv
+         outgoingRtpSocket = slot.outSocket
+         media = slot.media
+         // The parked call becomes the current one again: take it off hold
+-        if (slot.media.held.get()) {
+-            slot.media.held.set(false)
+-            setHold(slot.id, false) { ok -> Rlog.d(TAG, "Resumed call ${slot.id}: $ok") }
++        if (resumeIfHeld && slot.media.held.compareAndSet(true, false) && !slot.media.stopped.get()) {
++            setHold(slot.id, false) { ok ->
++                if (!ok) slot.media.held.set(true)
++                Rlog.d(TAG, "Resumed call ${slot.id}: $ok")
++            }
+         }
+     }
+ 
+@@ -2179,11 +2199,11 @@ a=sendrecv
+     }
+ 
+     // Makes the given call the current one, the previous one gets parked
+-    @Synchronized private fun select(callId: String?) {
++    @Synchronized private fun select(callId: String?, resumeIfHeld: Boolean = true) {
+         val other = findParked(callId) ?: return
+         parked.remove(other)
+         currentSlot()?.let { parked.add(it) }
+-        restore(other)
++        restore(other, resumeIfHeld)
+     }
+ 
+     // The far end ended a parked call
+@@ -2284,10 +2304,10 @@ a=sendrecv
+         }
+     }
+ 
+-    fun acceptCall(callId: String) { select(callId); acceptCall() }
+-    fun rejectCall(callId: String) { select(callId); rejectCall() }
++    fun acceptCall(callId: String, done: (Boolean) -> Unit = {}) { select(callId, resumeIfHeld = false); acceptCall(done) }
++    fun rejectCall(callId: String) { select(callId, resumeIfHeld = false); rejectCall() }
+     fun terminateCall(callId: String) {
+-        select(callId)
++        select(callId, resumeIfHeld = false)
+         if (activeCallId == callId) terminateCall()
+     }
+     val updateReceived = AtomicBoolean(false)
+@@ -2347,7 +2367,9 @@ ${qosLines}a=sendrecv
+             ?.let { runCatching { InetAddress.getByName(it) }.getOrNull() }
+         if (remotePort != call.rtpRemotePort || remoteAddr != call.rtpRemoteAddr)
+             Rlog.w(TAG, "Re-INVITE moves remote media to $remoteAddr:$remotePort, keeping ${call.rtpRemoteAddr}:${call.rtpRemotePort}")
+-        Rlog.d(TAG, "Answering re-INVITE for $activeCallId with the current media")
++        val reqCallId = request.headers["call-id"]?.firstOrNull()
++        val isHeld = findParked(reqCallId)?.media?.held?.get() ?: (reqCallId == activeCallId && media.held.get())
++        Rlog.d(TAG, "Answering re-INVITE for $reqCallId (held=$isHeld) with the current media")
+ 
+         val owner = if (call.outgoing) "-" else request.destination.substringAfter("sip:").substringBefore("@")
+         val sessionExpires = request.headers["session-expires"]?.firstOrNull()
+@@ -2360,33 +2382,42 @@ ${qosLines}a=sendrecv
+             headers = headers + ("session-expires" to listOf(sessionExpires))
+             if (sessionExpires.contains("refresher=uac")) headers = headers + ("require" to listOf("timer"))
+         }
++        val answerSdp = audioAnswerSdp(owner, call.rtpSocket.localPort, call.amrTrack, call.amrTrackDesc, call.dtmfTrack, call.dtmfTrackDesc, wbFmtp = call.wbFmtp)
++            .let { bytes ->
++                if (isHeld) bytes.toString(Charsets.UTF_8).replace("a=sendrecv", "a=sendonly").toByteArray(Charsets.UTF_8)
++                else bytes
++            }
+         val reply = SipResponse(
+             statusCode = 200,
+             statusString = "OK",
+             headersParam = headers,
+-            body = audioAnswerSdp(owner, call.rtpSocket.localPort, call.amrTrack, call.amrTrackDesc, call.dtmfTrack, call.dtmfTrackDesc, wbFmtp = call.wbFmtp)
++            body = answerSdp
+         )
+         send(reply)
+         return 0
+     }
+ 
+     fun handleCall(request: SipRequest): Int {
+-        val contentType = request.headers["content-type"]?.get(0)
+-        if (contentType != "application/sdp") return 404
++        val contentType = request.headers["content-type"]?.firstOrNull()?.trim()
++        if (contentType == null || !contentType.startsWith("application/sdp", ignoreCase = true)) {
++            Rlog.w(TAG, "Rejecting INVITE with unsupported Content-Type: $contentType")
++            return 404
++        }
+         val callId = request.headers["call-id"]?.firstOrNull() ?: return 400
+         if (activeCallId != null) {
+             if (callId == activeCallId) return handleReinvite(request, currentCall)
+             findParked(callId)?.let { return handleReinvite(request, it.call) }
++            Rlog.d(TAG, "Incoming waiting INVITE $callId while active=$activeCallId parked=${parked.size} started=${callStarted.get()}")
+             // Call waiting: one other call, and only once the first one is up
+             if (parked.isNotEmpty() || !callStarted.get()) {
+-                Rlog.w(TAG, "INVITE $callId while call $activeCallId is active")
++                Rlog.w(TAG, "INVITE $callId while call $activeCallId is active (parked=${parked.size}, started=${callStarted.get()})")
+                 return 486
+             }
+         }
+ 
+-        val identity = request.headers["p-asserted-identity"]?.firstOrNull() ?: request.headers["from"]!![0]
++        val identity = request.headers["p-asserted-identity"]?.firstOrNull() ?: request.headers["from"]?.firstOrNull() ?: return 400
+         val r = Regex(".*(sip|tel):([^@;>]*).*")
+-        val m = r.find(identity)!!.groups[2]!!.value
++        val m = r.find(identity)?.groups?.get(2)?.value ?: "unknown"
+         val privacy = request.headers["privacy"].orEmpty().any { it.contains("id") } ||
+             m.equals("anonymous", ignoreCase = true)
+         Rlog.d(TAG, "Incoming call from $m, privacy $privacy")
+@@ -2416,9 +2447,9 @@ ${qosLines}a=sendrecv
+             Rlog.d(TAG, "Uh-oh, unknown timing mode")
+ 
+ 
+-        val rtpRemote = sdpConnectionData!!.split(" ")[2] //c=IN IP6 xxx
++        val rtpRemote = sdpConnectionData?.split(" ")?.getOrNull(2) ?: return 400 //c=IN IP6 xxx
+         val rtpRemoteAddr = InetAddress.getByName(rtpRemote)
+-        val rtpRemotePort = sdpMedia!!.split(" ")[1] //m=audio 30798 RTP/AVP 96 97 98 8 18 101 100 99
++        val rtpRemotePort = sdpMedia?.split(" ")?.getOrNull(1) ?: return 400 //m=audio 30798 RTP/AVP 96 97 98 8 18 101 100 99
+ 
+         val attributes = sdp.filter { it.startsWith("a=") }.map { it.substring(2)}
+ 
+@@ -2489,17 +2520,32 @@ ${qosLines}a=sendrecv
+         // destination is sip:<owner>@realm, extract owner
+         val owner = request.destination.substringAfter("sip:").substringBefore("@")
+ 
+-        if (activeCallId != null) parkCurrent()
++        val previousCallId = activeCallId
++        if (previousCallId != null) parkCurrent()
+         media = MediaState()
+         activeCallId = callId
+         incomingToTags[callId] = randomBytes(6).toHex()
+         incomingInvite = request
+-        onIncomingCall?.invoke(Object(), m, mapOf(
+-            "call-id" to callId,
+-            "privacy" to privacy.toString(),
+-            "wideband" to (wbFmtp != null).toString()))
++        try {
++            onIncomingCall?.invoke(Object(), m, mapOf(
++                "call-id" to callId,
++                "privacy" to privacy.toString(),
++                "wideband" to (wbFmtp != null).toString()))
++        } catch (t: Throwable) {
++            Rlog.w(TAG, "onIncomingCall failed for $callId, restoring previous call", t)
++            activeCallId = null
++            incomingInvite = null
++            incomingToTags.remove(callId)
++            if (previousCallId != null) {
++                findParked(previousCallId)?.let {
++                    parked.remove(it)
++                    restore(it, resumeIfHeld = false)
++                }
++            }
++            return 486
++        }
+ 
+-        worker("incoming-call", ::dropCall) {
++        worker("incoming-call", { if (activeCallId == callId) dropCall() }) {
+             // Need to sleep a bit so that our 100 Trying is sent first. Kinda weird.
+             Thread.sleep(500)
+             if (activeCallId != callId) return@worker
+@@ -2530,6 +2576,10 @@ ${qosLines}a=sendrecv
+                             toWithTag(request) -
+                 "route" - "security-verify"
+ 
++            if (activeCallId != callId) {
++                rtpSocket.close()
++                return@worker
++            }
+             currentCall = Call(
+                 outgoing = false,
+                 amrTrack = amrTrack,
+@@ -2545,10 +2595,6 @@ ${qosLines}a=sendrecv
+                 wbFmtp = wbFmtp,
+                 dtmfRate = dtmfRate,
+             )
+-            if (activeCallId != callId) {
+-                rtpSocket.close()
+-                return@worker
+-            }
+ 
+             if(false) {
+                 val fakeRtcpSocket = DatagramSocket(0, localAddr) //useless but annoying ImsMediaManager
