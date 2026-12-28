@@ -1,6 +1,6 @@
 diff -ruN ut-before/app/src/main/java/me/phh/ims/PhhMmTelFeature.kt floss-try/app/src/main/java/me/phh/ims/PhhMmTelFeature.kt
 --- a/app/src/main/java/me/phh/ims/PhhMmTelFeature.kt	2026-12-28 18:24:49.009528260 +0200
-+++ b/app/src/main/java/me/phh/ims/PhhMmTelFeature.kt	2026-12-28 22:50:38.744625599 +0200
++++ b/app/src/main/java/me/phh/ims/PhhMmTelFeature.kt	2026-12-28 23:11:58.564683263 +0200
 @@ -293,7 +293,7 @@
  
      override fun getUt(): ImsUtImplBase {
@@ -10,10 +10,45 @@ diff -ruN ut-before/app/src/main/java/me/phh/ims/PhhMmTelFeature.kt floss-try/ap
      }
  
      override fun onFeatureReady() {
+@@ -570,7 +570,8 @@
+     // ints are @MmTelCapabilities.MmTelCapability and @ImsRegistrationImplBase.ImsRegistrationTech
+     override fun queryCapabilityConfiguration(capability: Int, radioTech: Int): Boolean {
+         Rlog.d(TAG, "$slotId queryCapabilityConfiguration $capability $radioTech")
+-        return capability == MmTelCapabilities.CAPABILITY_TYPE_SMS || capability == MmTelCapabilities.CAPABILITY_TYPE_VOICE
++        return capability == MmTelCapabilities.CAPABILITY_TYPE_SMS || capability == MmTelCapabilities.CAPABILITY_TYPE_VOICE ||
++            capability == MmTelCapabilities.CAPABILITY_TYPE_UT
+     }
+ 
+     override fun setUiTtyMode(mode: Int, onCompleteMessage: Message?) {
+diff -ruN ut-before/app/src/main/java/me/phh/ims/PhhMmTelFeatureProtected.java floss-try/app/src/main/java/me/phh/ims/PhhMmTelFeatureProtected.java
+--- a/app/src/main/java/me/phh/ims/PhhMmTelFeatureProtected.java	2026-12-28 18:24:48.974246942 +0200
++++ b/app/src/main/java/me/phh/ims/PhhMmTelFeatureProtected.java	2026-12-28 23:11:58.563929115 +0200
+@@ -20,16 +20,19 @@
+ 	// Capabilities the active backend can actually serve
+ 	protected volatile int capabilityMask =
+ 		MmTelCapabilities.CAPABILITY_TYPE_VOICE |
+-		MmTelCapabilities.CAPABILITY_TYPE_SMS;
++		MmTelCapabilities.CAPABILITY_TYPE_SMS |
++		MmTelCapabilities.CAPABILITY_TYPE_UT;
+ 	public PhhMmTelFeatureProtected(int slotId) {
+ 		this.slotId = slotId;
+ 		// Set what we want to support here.
+ 		// Android will automatically remove capabilities if
+ 		// something is missing, so setting too many should not
+ 		// cause errors
++		// UT (supplementary services over XCAP) is advertised so Android shows it as available
+ 		int defaults =
+ 			MmTelCapabilities.CAPABILITY_TYPE_VOICE |
+-			MmTelCapabilities.CAPABILITY_TYPE_SMS;
++			MmTelCapabilities.CAPABILITY_TYPE_SMS |
++			MmTelCapabilities.CAPABILITY_TYPE_UT;
+ 		this.lteCapabilities = defaults;
+ 		this.iwlanCapabilities = defaults;
+ 	}
 diff -ruN ut-before/app/src/main/java/me/phh/ims/PhhUt.kt floss-try/app/src/main/java/me/phh/ims/PhhUt.kt
 --- a/app/src/main/java/me/phh/ims/PhhUt.kt	1970-01-01 02:00:00.000000000 +0200
-+++ b/app/src/main/java/me/phh/ims/PhhUt.kt	2026-12-28 22:50:37.584625558 +0200
-@@ -0,0 +1,95 @@
++++ b/app/src/main/java/me/phh/ims/PhhUt.kt	2026-12-28 23:12:04.668767528 +0200
+@@ -0,0 +1,119 @@
 +package me.phh.ims
 +
 +import android.net.Network
@@ -30,8 +65,7 @@ diff -ruN ut-before/app/src/main/java/me/phh/ims/PhhUt.kt floss-try/app/src/main
 +import javax.xml.parsers.DocumentBuilderFactory
 +
 +// Supplementary services (UT) over XCAP (3GPP TS 24.623), used for call waiting queries.
-+// The XCAP root comes from the persist.voltekeeper.xcap_root property, e.g. https://xcap.example.net/xcap-root
-+// (set with: su -c "setprop persist.voltekeeper.xcap_root https://..."). Without it UT reports an error.
++// The XCAP root is derived from our home network automatically; persist.voltekeeper.xcap_root overrides it.
 +class PhhUt(private val sipProvider: () -> SipHandler?) : ImsUtImplBase() {
 +    private var listener: ImsUtListener? = null
 +    private val nextId = AtomicInteger(1)
@@ -63,7 +97,7 @@ diff -ruN ut-before/app/src/main/java/me/phh/ims/PhhUt.kt floss-try/app/src/main
 +        return id
 +    }
 +
-+    private fun xcapRoot(): String? {
++    private fun overrideRoot(): String? {
 +        val value = try {
 +            Class.forName("android.os.SystemProperties")
 +                .getMethod("get", String::class.java, String::class.java)
@@ -74,14 +108,39 @@ diff -ruN ut-before/app/src/main/java/me/phh/ims/PhhUt.kt floss-try/app/src/main
 +        return value.trim().trimEnd('/').takeIf { it.isNotEmpty() }
 +    }
 +
++    // Roots to try, in order: an explicit override, then the XCAP host of our home network
++    // (xcap.<home domain>, e.g. xcap.ims.mnc002.mcc602.3gppnetwork.org) derived from our SIP identity
++    private fun xcapRoots(identity: String): List<String> {
++        val roots = mutableListOf<String>()
++        overrideRoot()?.let { roots += it }
++        val domain = identity.substringAfter('@', "").substringBefore(';').substringBefore('>').trim()
++        if (domain.isNotEmpty()) roots += "https://xcap.$domain"
++        return roots.distinct()
++    }
++
 +    private fun fetchCallWaitingActive(): Boolean {
-+        val root = xcapRoot() ?: throw IOException("XCAP root not set")
 +        val sip = sipProvider() ?: throw IOException("SIM not ready")
 +        val network: Network = sip.xcapNetwork() ?: throw IOException("IMS network not ready")
 +        val xui = sip.userIdentity()
 +        if (xui.isEmpty()) throw IOException("Subscriber identity not known")
 +
++        var lastError: IOException = IOException("no XCAP root")
++        for (root in xcapRoots(xui)) {
++            try {
++                return fetchFrom(network, root, xui)
++            } catch (e: IOException) {
++                // Auth and parse errors come from a server that answered: stop there
++                if (e.message?.startsWith("XCAP") == true || e.message?.startsWith("No ") == true) throw e
++                Rlog.w(TAG, "XCAP root $root unreachable: ${e.message}")
++                lastError = e
++            }
++        }
++        throw lastError
++    }
++
++    private fun fetchFrom(network: Network, root: String, xui: String): Boolean {
 +        val url = URL("$root/simservs.ngn.etsi.org/users/$xui/simservs.xml")
++        Rlog.d(TAG, "XCAP GET $url")
 +        val conn = network.openConnection(url) as HttpURLConnection
 +        try {
 +            conn.requestMethod = "GET"
