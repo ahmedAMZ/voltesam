@@ -89,6 +89,13 @@ if [ -f "$AMRWB" ]; then
   fi
 fi
 
+# Call waiting keeps the first call: park it on hold (re-INVITE sendonly), resume it when the second ends.
+# Applied last, on top of the call-waiting and conference patches.
+if [ -f "$ROOT/patches/floss-call-waiting.patch" ] && [ -f "$ROOT/patches/floss-call-waiting-hold.patch" ]; then
+  log "applying floss-call-waiting-hold.patch"
+  git apply "$ROOT/patches/floss-call-waiting-hold.patch" >&2
+fi
+
 # Smoother call audio: jitter buffer, bigger AudioTrack buffer, audio thread priority
 if [ -f "$AMRWB" ]; then
   log "applying audio jitter buffer"

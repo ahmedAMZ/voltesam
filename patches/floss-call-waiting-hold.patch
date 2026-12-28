@@ -1,0 +1,37 @@
+diff --git a/app/src/main/java/me/phh/sip/SipHandler.kt b/app/src/main/java/me/phh/sip/SipHandler.kt
+index 0fca8c4..b6a95d1 100644
+--- a/app/src/main/java/me/phh/sip/SipHandler.kt
++++ b/app/src/main/java/me/phh/sip/SipHandler.kt
+@@ -1526,6 +1526,20 @@ a=sendrecv
+         val state = media
+         worker("accept-call", ::dropCall) {
+             Rlog.d(TAG, "Accepting call")
++            // Call waiting: the call that was already up goes on hold before this one is answered.
++            // Until now it kept running, so it is not frozen while the new call rings.
++            val waiting = parked.firstOrNull()
++            val newId = activeCallId
++            if (waiting != null && newId != null && !waiting.media.held.get()) {
++                val held = holdAndWait(waiting.id, true)
++                // holdAndWait made the held call current; bring the new call back
++                select(newId)
++                if (!held) {
++                    Rlog.w(TAG, "Network did not hold ${waiting.id}, rejecting $newId")
++                    rejectCall()
++                    return@worker
++                }
++            }
+             val call = currentCall!!
+             val myHeaders = call.callHeaders
+             val myHeaders3 = myHeaders - "rseq" - "security-verify" + """
+@@ -2147,6 +2161,11 @@ a=sendrecv
+         outgoingInvite = slot.outInvite
+         outgoingRtpSocket = slot.outSocket
+         media = slot.media
++        // The parked call becomes the current one again: take it off hold
++        if (slot.media.held.get()) {
++            slot.media.held.set(false)
++            setHold(slot.id, false) { ok -> Rlog.d(TAG, "Resumed call ${slot.id}: $ok") }
++        }
+     }
+ 
+     // Sets the current call aside (its media threads live on) to make room for another one
