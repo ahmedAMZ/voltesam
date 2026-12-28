@@ -1,19 +1,85 @@
-diff -ruN ut-before/app/src/main/java/me/phh/ims/PhhMmTelFeature.kt floss-try/app/src/main/java/me/phh/ims/PhhMmTelFeature.kt
---- a/app/src/main/java/me/phh/ims/PhhMmTelFeature.kt	2026-12-28 18:24:49.009528260 +0200
-+++ b/app/src/main/java/me/phh/ims/PhhMmTelFeature.kt	2026-12-28 22:50:38.744625599 +0200
-@@ -293,7 +293,7 @@
+diff --git a/app/src/main/java/me/phh/ims/PhhMmTelFeature.kt b/app/src/main/java/me/phh/ims/PhhMmTelFeature.kt
+index 1ed68b3..759fc4c 100644
+--- a/app/src/main/java/me/phh/ims/PhhMmTelFeature.kt
++++ b/app/src/main/java/me/phh/ims/PhhMmTelFeature.kt
+@@ -291,9 +291,11 @@ class PhhMmTelFeature(val slotId: Int) : PhhMmTelFeatureProtected(slotId) {
+         return imsSms
+     }
  
++    private val imsUt by lazy { PhhUt { sipHandlerOrNull() } }
++
      override fun getUt(): ImsUtImplBase {
          Rlog.d(TAG, "$slotId getUt")
 -        return ImsUtImplBase()
-+        return PhhUt { sipHandlerOrNull() }
++        return imsUt
      }
  
      override fun onFeatureReady() {
-diff -ruN ut-before/app/src/main/java/me/phh/ims/PhhUt.kt floss-try/app/src/main/java/me/phh/ims/PhhUt.kt
---- a/app/src/main/java/me/phh/ims/PhhUt.kt	1970-01-01 02:00:00.000000000 +0200
-+++ b/app/src/main/java/me/phh/ims/PhhUt.kt	2026-12-28 22:50:37.584625558 +0200
-@@ -0,0 +1,95 @@
+@@ -403,6 +405,7 @@ class PhhMmTelFeature(val slotId: Int) : PhhMmTelFeatureProtected(slotId) {
+                     Rlog.d(TAG, "$slotId reporting ${uris.size} associated URIs (${uris.joinToString { it.scheme ?: "?" }})")
+                     reg.onSubscriberAssociatedUriChanged(uris)
+                 }
++                notifyCurrentCapabilities()
+             }
+         }
+         handler.onSmsReceived = imsSms::onSmsReceived
+@@ -570,7 +573,9 @@ class PhhMmTelFeature(val slotId: Int) : PhhMmTelFeatureProtected(slotId) {
+     // ints are @MmTelCapabilities.MmTelCapability and @ImsRegistrationImplBase.ImsRegistrationTech
+     override fun queryCapabilityConfiguration(capability: Int, radioTech: Int): Boolean {
+         Rlog.d(TAG, "$slotId queryCapabilityConfiguration $capability $radioTech")
+-        return capability == MmTelCapabilities.CAPABILITY_TYPE_SMS || capability == MmTelCapabilities.CAPABILITY_TYPE_VOICE
++        return capability == MmTelCapabilities.CAPABILITY_TYPE_SMS ||
++            capability == MmTelCapabilities.CAPABILITY_TYPE_VOICE ||
++            capability == MmTelCapabilities.CAPABILITY_TYPE_UT
+     }
+ 
+     override fun setUiTtyMode(mode: Int, onCompleteMessage: Message?) {
+diff --git a/app/src/main/java/me/phh/ims/PhhMmTelFeatureProtected.java b/app/src/main/java/me/phh/ims/PhhMmTelFeatureProtected.java
+index 2cdc870..10f1256 100644
+--- a/app/src/main/java/me/phh/ims/PhhMmTelFeatureProtected.java
++++ b/app/src/main/java/me/phh/ims/PhhMmTelFeatureProtected.java
+@@ -20,16 +20,19 @@ public class PhhMmTelFeatureProtected extends MmTelFeature {
+ 	// Capabilities the active backend can actually serve
+ 	protected volatile int capabilityMask =
+ 		MmTelCapabilities.CAPABILITY_TYPE_VOICE |
+-		MmTelCapabilities.CAPABILITY_TYPE_SMS;
++		MmTelCapabilities.CAPABILITY_TYPE_SMS |
++		MmTelCapabilities.CAPABILITY_TYPE_UT;
+ 	public PhhMmTelFeatureProtected(int slotId) {
+ 		this.slotId = slotId;
+ 		// Set what we want to support here.
+ 		// Android will automatically remove capabilities if
+ 		// something is missing, so setting too many should not
+ 		// cause errors
++		// Advertise UT (supplementary services) so Android reports UT interface available
+ 		int defaults =
+ 			MmTelCapabilities.CAPABILITY_TYPE_VOICE |
+-			MmTelCapabilities.CAPABILITY_TYPE_SMS;
++			MmTelCapabilities.CAPABILITY_TYPE_SMS |
++			MmTelCapabilities.CAPABILITY_TYPE_UT;
+ 		this.lteCapabilities = defaults;
+ 		this.iwlanCapabilities = defaults;
+ 	}
+@@ -73,6 +76,13 @@ public class PhhMmTelFeatureProtected extends MmTelFeature {
+ 		notifyCapabilitiesStatusChanged(capabilities);
+ 	}
+ 
++	protected void notifyCurrentCapabilities() {
++		int merged = (this.lteCapabilities | this.iwlanCapabilities) & capabilityMask;
++		MmTelFeature.MmTelCapabilities capabilities = new MmTelFeature.MmTelCapabilities();
++		capabilities.addCapabilities(merged);
++		notifyCapabilitiesStatusChanged(capabilities);
++	}
++
+ 	protected void onCapabilityRequested(int capability, int radioTech, boolean enabled) {
+ 	}
+ }
+diff --git a/app/src/main/java/me/phh/ims/PhhUt.kt b/app/src/main/java/me/phh/ims/PhhUt.kt
+new file mode 100644
+index 0000000..557ad36
+--- /dev/null
++++ b/app/src/main/java/me/phh/ims/PhhUt.kt
+@@ -0,0 +1,291 @@
 +package me.phh.ims
 +
 +import android.net.Network
@@ -23,96 +89,293 @@ diff -ruN ut-before/app/src/main/java/me/phh/ims/PhhUt.kt floss-try/app/src/main
 +import android.telephony.ims.stub.ImsUtImplBase
 +import me.phh.log.Rlog
 +import me.phh.sip.SipHandler
++import org.w3c.dom.Element
 +import java.io.IOException
 +import java.net.HttpURLConnection
 +import java.net.URL
++import java.util.concurrent.Executors
 +import java.util.concurrent.atomic.AtomicInteger
 +import javax.xml.parsers.DocumentBuilderFactory
 +
-+// Supplementary services (UT) over XCAP (3GPP TS 24.623), used for call waiting queries.
-+// The XCAP root comes from the persist.voltekeeper.xcap_root property, e.g. https://xcap.example.net/xcap-root
-+// (set with: su -c "setprop persist.voltekeeper.xcap_root https://..."). Without it UT reports an error.
++// Supplementary services (UT) over XCAP (3GPP TS 24.623) for call waiting (TS 24.615,
++// <communication-waiting active="true|false"/>).
++// Tries persist.voltekeeper.xcap_root first if set, then derives the standard 3GPP XCAP host
++// from the SIM home realm (xcap.ims.mnc<MNC>.mcc<MCC>.pub.3gppnetwork.org, then without ".pub").
++// Returns CODE_UT_NOT_SUPPORTED when XCAP is unavailable/unauthenticated or for unimplemented
++// supplementary services so Android can fall back cleanly to CS instead of reporting
++// "Ut interface not available" or INVALID_RESULT (-1).
 +class PhhUt(private val sipProvider: () -> SipHandler?) : ImsUtImplBase() {
-+    private var listener: ImsUtListener? = null
++    @Volatile private var listener: ImsUtListener? = null
 +    private val nextId = AtomicInteger(1)
++    private val executor = Executors.newSingleThreadExecutor()
++
++    private class XcapException(val code: Int) : IOException("XCAP HTTP $code")
++    private class Ctx(val network: Network, val xui: String, val roots: List<String>)
 +
 +    override fun setListener(l: ImsUtListener?) {
 +        listener = l
 +        super.setListener(l)
 +    }
 +
-+    override fun queryCallWaiting(): Int {
++    override fun close() {
++        // Keep the cached PhhUt and its executor alive for future getUt() callers.
++    }
++
++    override fun queryCallWaiting(): Int = runQuery("queryCallWaiting") { id ->
++        val active = fetchCallWaitingActive()
++        Rlog.d(TAG, "call waiting over XCAP: $active")
++        listener?.onUtConfigurationCallWaitingQueried(
++            id,
++            arrayOf(ImsSsInfo(if (active) ImsSsInfo.ENABLED else ImsSsInfo.DISABLED, null))
++        )
++    }
++
++    override fun updateCallWaiting(enable: Boolean, serviceClass: Int): Int = runUpdate("updateCallWaiting") { id ->
++        putCallWaiting(enable)
++        Rlog.d(TAG, "call waiting updated over XCAP: $enable")
++        listener?.onUtConfigurationUpdated(id)
++    }
++
++    // Return valid request ids and report CODE_UT_NOT_SUPPORTED asynchronously so Telephony
++    // can fall back to CS instead of receiving INVALID_RESULT (-1) / "Ut interface not available".
++    override fun queryCallForward(condition: Int, number: String?): Int =
++        unsupportedQuery("queryCallForward")
++
++    override fun updateCallForward(action: Int, condition: Int, number: String?, serviceClass: Int, timeSeconds: Int): Int =
++        unsupportedUpdate("updateCallForward")
++
++    override fun queryCallBarring(cbType: Int): Int =
++        unsupportedQuery("queryCallBarring")
++
++    override fun queryCallBarringForServiceClass(cbType: Int, serviceClass: Int): Int =
++        unsupportedQuery("queryCallBarringForServiceClass")
++
++    override fun updateCallBarring(cbType: Int, action: Int, barrList: Array<out String>?): Int =
++        unsupportedUpdate("updateCallBarring")
++
++    override fun updateCallBarringForServiceClass(cbType: Int, action: Int, barrList: Array<out String>?, serviceClass: Int): Int =
++        unsupportedUpdate("updateCallBarringForServiceClass")
++
++    override fun updateCallBarringWithPassword(cbType: Int, action: Int, barrList: Array<out String>?, serviceClass: Int, password: String?): Int =
++        unsupportedUpdate("updateCallBarringWithPassword")
++
++    override fun queryCLIR(): Int = unsupportedQuery("queryCLIR")
++    override fun queryCLIP(): Int = unsupportedQuery("queryCLIP")
++    override fun queryCOLR(): Int = unsupportedQuery("queryCOLR")
++    override fun queryCOLP(): Int = unsupportedQuery("queryCOLP")
++    override fun queryClir(): Int = unsupportedQuery("queryClir")
++    override fun queryClip(): Int = unsupportedQuery("queryClip")
++    override fun queryColr(): Int = unsupportedQuery("queryColr")
++    override fun queryColp(): Int = unsupportedQuery("queryColp")
++
++    override fun updateCLIR(clirMode: Int): Int = unsupportedUpdate("updateCLIR")
++    override fun updateCLIP(enable: Boolean): Int = unsupportedUpdate("updateCLIP")
++    override fun updateCOLR(presentation: Int): Int = unsupportedUpdate("updateCOLR")
++    override fun updateCOLP(enable: Boolean): Int = unsupportedUpdate("updateCOLP")
++    override fun updateClir(clirMode: Int): Int = unsupportedUpdate("updateClir")
++    override fun updateClip(enable: Boolean): Int = unsupportedUpdate("updateClip")
++    override fun updateColr(presentation: Int): Int = unsupportedUpdate("updateColr")
++    override fun updateColp(enable: Boolean): Int = unsupportedUpdate("updateColp")
++
++    private fun unsupportedQuery(what: String): Int {
 +        val id = nextId.getAndIncrement()
-+        Thread {
-+            val l = listener
-+            try {
-+                val active = fetchCallWaitingActive()
-+                Rlog.d(TAG, "call waiting over XCAP: $active")
-+                l?.onUtConfigurationCallWaitingQueried(
-+                    id,
-+                    arrayOf(ImsSsInfo(if (active) ImsSsInfo.ENABLED else ImsSsInfo.DISABLED, null))
-+                )
-+            } catch (e: Exception) {
-+                Rlog.w(TAG, "call waiting query failed: ${e.message}")
-+                l?.onUtConfigurationQueryFailed(
-+                    id,
-+                    ImsReasonInfo(ImsReasonInfo.CODE_UT_NETWORK_ERROR, 0, e.message ?: "UT error")
-+                )
++        executor.execute {
++            safely(what) {
++                Rlog.d(TAG, "$what: falling back (CODE_UT_NOT_SUPPORTED)")
++                listener?.onUtConfigurationQueryFailed(id, notSupported(what))
 +            }
-+        }.start()
++        }
 +        return id
 +    }
 +
-+    private fun xcapRoot(): String? {
++    private fun unsupportedUpdate(what: String): Int {
++        val id = nextId.getAndIncrement()
++        executor.execute {
++            safely(what) {
++                Rlog.d(TAG, "$what: falling back (CODE_UT_NOT_SUPPORTED)")
++                listener?.onUtConfigurationUpdateFailed(id, notSupported(what))
++            }
++        }
++        return id
++    }
++
++    private fun runQuery(what: String, block: (Int) -> Unit): Int {
++        val id = nextId.getAndIncrement()
++        executor.execute {
++            safely(what) {
++                try {
++                    block(id)
++                } catch (t: Throwable) {
++                    Rlog.w(TAG, "$what failed: ${t.javaClass.simpleName}: ${t.message}")
++                    listener?.onUtConfigurationQueryFailed(id, failure(t))
++                }
++            }
++        }
++        return id
++    }
++
++    private fun runUpdate(what: String, block: (Int) -> Unit): Int {
++        val id = nextId.getAndIncrement()
++        executor.execute {
++            safely(what) {
++                try {
++                    block(id)
++                } catch (t: Throwable) {
++                    Rlog.w(TAG, "$what failed: ${t.javaClass.simpleName}: ${t.message}")
++                    listener?.onUtConfigurationUpdateFailed(id, failure(t))
++                }
++            }
++        }
++        return id
++    }
++
++    private fun notSupported(msg: String): ImsReasonInfo =
++        ImsReasonInfo(ImsReasonInfo.CODE_UT_NOT_SUPPORTED, 0, msg)
++
++    // Always report CODE_UT_NOT_SUPPORTED on XCAP errors/unreachable so Android can fall back
++    // cleanly to CS (GSM *#43# / *43# / #43#) instead of leaving the UI stuck with a network error.
++    private fun failure(t: Throwable): ImsReasonInfo = when (t) {
++        is XcapException -> ImsReasonInfo(ImsReasonInfo.CODE_UT_NOT_SUPPORTED, 0, "XCAP HTTP ${t.code}")
++        is IOException -> ImsReasonInfo(ImsReasonInfo.CODE_UT_NOT_SUPPORTED, 0, t.javaClass.simpleName)
++        else -> ImsReasonInfo(ImsReasonInfo.CODE_UT_NOT_SUPPORTED, 0, "UT failed")
++    }
++
++    private fun safely(what: String, block: () -> Unit) {
++        try {
++            block()
++        } catch (t: Throwable) {
++            Rlog.w(TAG, "$what callback error: ${t.javaClass.simpleName}")
++        }
++    }
++
++    private fun overrideRoot(): String? {
 +        val value = try {
 +            Class.forName("android.os.SystemProperties")
 +                .getMethod("get", String::class.java, String::class.java)
 +                .invoke(null, "persist.voltekeeper.xcap_root", "") as String
-+        } catch (e: Exception) {
++        } catch (_: Exception) {
 +            ""
 +        }
 +        return value.trim().trimEnd('/').takeIf { it.isNotEmpty() }
 +    }
 +
-+    private fun fetchCallWaitingActive(): Boolean {
-+        val root = xcapRoot() ?: throw IOException("XCAP root not set")
++    private fun xcapRoots(realm: String): List<String> {
++        val roots = mutableListOf<String>()
++        overrideRoot()?.let { roots += it }
++        if (realm.isNotEmpty()) {
++            val pubRealm = if (realm.contains(".pub.3gppnetwork.org")) realm
++                else realm.replace("3gppnetwork.org", "pub.3gppnetwork.org")
++            roots += "https://xcap.$pubRealm"
++            roots += "https://xcap.$realm"
++        }
++        return roots.distinct()
++    }
++
++    private fun context(): Ctx {
 +        val sip = sipProvider() ?: throw IOException("SIM not ready")
-+        val network: Network = sip.xcapNetwork() ?: throw IOException("IMS network not ready")
++        val network = sip.xcapNetwork() ?: throw IOException("IMS network not ready")
 +        val xui = sip.userIdentity()
 +        if (xui.isEmpty()) throw IOException("Subscriber identity not known")
++        return Ctx(network, xui, xcapRoots(sip.xcapRealm()))
++    }
 +
-+        val url = URL("$root/simservs.ngn.etsi.org/users/$xui/simservs.xml")
-+        val conn = network.openConnection(url) as HttpURLConnection
++    private fun <T> withRoots(ctx: Ctx, op: (String) -> T): T {
++        var last: IOException = IOException("no XCAP root")
++        for (root in ctx.roots) {
++            try {
++                return op(root)
++            } catch (e: XcapException) {
++                throw e
++            } catch (e: IOException) {
++                Rlog.w(TAG, "XCAP root ${hostOf(root)} unreachable: ${e.javaClass.simpleName}")
++                last = e
++            }
++        }
++        throw last
++    }
++
++    private fun hostOf(root: String): String = try {
++        URL(root).host
++    } catch (_: Exception) {
++        "?"
++    }
++
++    // Never log the subscriber identity/number: only host, selector, HTTP code and auth scheme
++    private fun request(ctx: Ctx, root: String, method: String, selector: String, body: String?): String {
++        val url = URL("$root/simservs.ngn.etsi.org/users/${ctx.xui}/simservs.xml$selector")
++        val conn = ctx.network.openConnection(url) as HttpURLConnection
 +        try {
-+            conn.requestMethod = "GET"
-+            conn.connectTimeout = 10_000
-+            conn.readTimeout = 10_000
++            conn.requestMethod = method
++            conn.connectTimeout = 8_000
++            conn.readTimeout = 8_000
++            conn.setRequestProperty("X-3GPP-Intended-Identity", "\"${ctx.xui}\"")
++            conn.setRequestProperty("Accept-Encoding", "identity")
++            if (body != null) {
++                val bytes = body.toByteArray(Charsets.UTF_8)
++                conn.doOutput = true
++                conn.setRequestProperty("Content-Type", "application/xcap-el+xml")
++                conn.setFixedLengthStreamingMode(bytes.size)
++                conn.outputStream.use { it.write(bytes) }
++            }
 +            val code = conn.responseCode
-+            if (code == 401 || code == 407) throw IOException("XCAP needs authentication ($code)")
-+            if (code != 200) throw IOException("XCAP HTTP $code")
-+
-+            val doc = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
-+                .newDocumentBuilder()
-+                .parse(conn.inputStream)
-+            val waiting = doc.getElementsByTagNameNS("*", "call-waiting").item(0)
-+                ?: throw IOException("No call-waiting element in simservs")
-+            val active = (waiting as org.w3c.dom.Element)
-+                .getElementsByTagNameNS("*", "active").item(0)
-+                ?: throw IOException("No active element in call-waiting")
-+            return active.textContent.trim() == "true"
++            val authScheme = conn.getHeaderField("WWW-Authenticate")?.substringBefore(' ')?.take(32)
++            Rlog.d(TAG, "XCAP $method ${hostOf(root)}${selector.take(60)} -> $code" +
++                (if (authScheme != null) " auth=$authScheme" else ""))
++            if (code !in 200..299) throw XcapException(code)
++            return conn.inputStream.bufferedReader().use { it.readText() }
 +        } finally {
 +            conn.disconnect()
 +        }
 +    }
 +
++    private fun fetchCallWaitingActive(): Boolean {
++        val ctx = context()
++        val xml = withRoots(ctx) { root -> request(ctx, root, "GET", "", null) }
++        val doc = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
++            .newDocumentBuilder()
++            .parse(xml.byteInputStream())
++        val cw = (doc.getElementsByTagNameNS("*", "communication-waiting").item(0)
++            ?: doc.getElementsByTagNameNS("*", "call-waiting").item(0)) as? Element
++            ?: throw IOException("No communication-waiting element in simservs")
++        // TS 24.615: active is an attribute and defaults to true
++        val attr = cw.getAttribute("active").trim()
++        if (attr.isNotEmpty()) return attr.equals("true", ignoreCase = true)
++        val child = cw.getElementsByTagNameNS("*", "active").item(0)
++        return child?.textContent?.trim()?.equals("true", ignoreCase = true) ?: true
++    }
++
++    private fun putCallWaiting(enable: Boolean) {
++        val ctx = context()
++        val body = "<communication-waiting xmlns=\"$NS_SS\" active=\"$enable\"/>"
++        val selectors = listOf(
++            "/~~/simservs/communication-waiting",
++            "/~~/simservs/ss:communication-waiting?xmlns(ss=$NS_SS)"
++        )
++        withRoots(ctx) { root ->
++            var error: XcapException? = null
++            for (selector in selectors) {
++                try {
++                    request(ctx, root, "PUT", selector, body)
++                    return@withRoots
++                } catch (e: XcapException) {
++                    if (e.code == 401 || e.code == 403) throw e
++                    error = e
++                }
++            }
++            throw error ?: IOException("no selector")
++        }
++    }
++
 +    companion object {
 +        private const val TAG = "PhhUt"
++        private const val NS_SS = "http://uri.etsi.org/ngn/params/xml/simservs/xcap"
 +    }
 +}
-diff -ruN ut-before/app/src/main/java/me/phh/sip/SipHandler.kt floss-try/app/src/main/java/me/phh/sip/SipHandler.kt
---- a/app/src/main/java/me/phh/sip/SipHandler.kt	2026-12-28 21:41:42.590824150 +0200
-+++ b/app/src/main/java/me/phh/sip/SipHandler.kt	2026-12-28 22:50:38.332625585 +0200
-@@ -707,6 +707,12 @@
+diff --git a/app/src/main/java/me/phh/sip/SipHandler.kt b/app/src/main/java/me/phh/sip/SipHandler.kt
+index 7bcde14..796a0b3 100644
+--- a/app/src/main/java/me/phh/sip/SipHandler.kt
++++ b/app/src/main/java/me/phh/sip/SipHandler.kt
+@@ -707,6 +707,15 @@ class SipHandler(val ctxt: Context, val slotId: Int) {
          startKeepalive()
      }
  
@@ -121,6 +384,9 @@ diff -ruN ut-before/app/src/main/java/me/phh/sip/SipHandler.kt floss-try/app/src
 +
 +    // Our SIP identity, used as the XCAP user (XUI) in simservs document paths
 +    fun userIdentity(): String = mySip
++
++    // IMS home realm (ims.mnc<MNC>.mcc<MCC>.3gppnetwork.org), used to derive the XCAP host
++    fun xcapRealm(): String = realm
 +
      fun getVolteNetwork() {
          // TODO add something similar for VoWifi ipsec tunnel?

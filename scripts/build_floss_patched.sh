@@ -96,7 +96,9 @@ if [ -f "$ROOT/patches/floss-call-waiting.patch" ] && [ -f "$ROOT/patches/floss-
   git apply "$ROOT/patches/floss-call-waiting-hold.patch" >&2
 fi
 
-# UT (supplementary services) over XCAP: call waiting query. Needs the persist.voltekeeper.xcap_root property.
+# UT (supplementary services) over XCAP: advertises CAPABILITY_TYPE_UT, caches PhhUt, auto-derives
+# the 3GPP XCAP host (or persist.voltekeeper.xcap_root), supports TS 24.615 communication-waiting
+# GET/PUT, and reports CODE_UT_NOT_SUPPORTED cleanly for CS fallback when XCAP is unavailable.
 if [ -f "$ROOT/patches/floss-ut-xcap.patch" ]; then
   log "applying floss-ut-xcap.patch"
   git apply "$ROOT/patches/floss-ut-xcap.patch" >&2
@@ -196,6 +198,16 @@ if [ -f "$AMRWB" ] && ! grep -qa "me/phh/sip/JitterBuffer" "$W/all.dex"; then
 fi
 if [ -f "$AMRWB" ] && ! grep -qa "me/phh/sip/CallVolume" "$W/all.dex"; then
   log "call volume not present in the built dex"; exit 1
+fi
+if [ -f "$ROOT/patches/floss-ut-xcap.patch" ]; then
+  grep -qa "me/phh/ims/PhhUt" "$W/all.dex" \
+    || { log "UT patch (PhhUt) not present in the built dex"; exit 1; }
+  grep -qa "communication-waiting" "$W/all.dex" \
+    || { log "UT patch (communication-waiting) not present in the built dex"; exit 1; }
+  grep -qa "updateCallWaiting" "$W/all.dex" \
+    || { log "UT patch (updateCallWaiting) not present in the built dex"; exit 1; }
+  grep -qa "notifyCurrentCapabilities" "$W/all.dex" \
+    || { log "UT patch (notifyCurrentCapabilities) not present in the built dex"; exit 1; }
 fi
 if [ -f "$ROOT/patches/floss-call-waiting-fix.patch" ] && ! grep -qa "Incoming waiting INVITE" "$W/all.dex"; then
   log "call waiting fix patch not present in the built dex"; exit 1

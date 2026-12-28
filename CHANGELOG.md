@@ -1,5 +1,17 @@
 # سجل التغييرات / Changelog
 
+## v2.0.6 (تجريبي)
+
+- إصلاح مشكلة `Ut interface not available` وانتظار المكالمات على VoLTE (`patches/floss-ut-xcap.patch`):
+  - الإعلان عن قدرة `CAPABILITY_TYPE_UT` في `PhhMmTelFeatureProtected.java` (`capabilityMask` و`defaults`) وقبولها في `queryCapabilityConfiguration(...)`، وإرسال تحديث القدرات عند نجاح تسجيل IMS عبر `notifyCurrentCapabilities()`.
+  - حفظ نسخة واحدة من `PhhUt` في `PhhMmTelFeature.kt` بدل إنشاء كائن جديد مع كل استدعاء لـ `getUt()` (حتى لا يضيع الـ `listener`).
+  - ترقية `PhhUt.kt` ليتوافق مع 3GPP TS 24.623 / TS 24.615:
+    - استنتاج عنوان XCAP تلقائياً من `realm` (`https://xcap.ims.mnc<MNC>.mcc<MCC>.pub.3gppnetwork.org` ثم بدون `.pub`) مع دعم التجاوز اليدوي بـ `persist.voltekeeper.xcap_root`.
+    - قراءة عنصر `<communication-waiting active="..."/>` (attribute أولاً ثم child أو `<call-waiting>` كاحتياطي) وإرسال `X-3GPP-Intended-Identity`.
+    - إضافة `updateCallWaiting` (PUT) بجانب `queryCallWaiting` (GET).
+    - إرجاع `CODE_UT_NOT_SUPPORTED` (بدلاً من `CODE_UT_NETWORK_ERROR` أو `INVALID_RESULT = -1`) عند تعذر XCAP أو طلب مصادقة (401/403) أو لبقية خدمات UT غير المنفّذة (`CallForward`/`CallBarring`/`CLIR`/`CLIP`/`COLR`/`COLP` بنسختيها) للسماح للنظام بالرجوع النظيف إلى CS/GSM.
+    - استخدام `Executors.newSingleThreadExecutor()` والحفاظ عليه حيّاً في `close()` وعدم طباعة رقم الخط أو الـ token في اللوج.
+
 ## v2.0.4 (تجريبي)
 
 - إصلاحات في انتظار المكالمة (`patches/floss-call-waiting-fix.patch`، Floss `1.0-vk14`):
