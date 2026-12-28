@@ -1,5 +1,11 @@
 # سجل التغييرات / Changelog
 
+## v1.4.19 (تجريبي)
+- زرار Hold والرجوع للمكالمة. أول مرحلة من انتظار المكالمات.
+
+**English**
+- Experimental: Hold and resume. First step towards call waiting.
+
 ## v1.4.18
 - تطبيق الـ root بيعرض إن فيه تحديث للموديول.
 

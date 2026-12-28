@@ -64,6 +64,12 @@ if [ -f "$AMRWB" ]; then
   log "applying floss-wifi-icon.patch"
   git apply "$ROOT/patches/floss-wifi-icon.patch" >&2
   EXPECTED_VERSION="1.0-vk10"
+  # Experimental Hold/Resume: delete the patch file to build without it
+  if [ -f "$ROOT/patches/floss-hold.patch" ]; then
+    log "applying floss-hold.patch"
+    git apply "$ROOT/patches/floss-hold.patch" >&2
+    EXPECTED_VERSION="1.0-vk11"
+  fi
 fi
 
 echo "sdk.dir=$ANDROID_HOME" > local.properties

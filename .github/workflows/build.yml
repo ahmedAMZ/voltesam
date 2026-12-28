@@ -92,7 +92,9 @@ jobs:
             "$VER" "$CODE" "$BASE" "$(basename "$ZIP")" "$BASE" > build/update.json
           # Only patched builds may become "latest", the release that installed modules update to
           FLAGS=()
-          [ "$FLOSS_SOURCE" = patched ] || FLAGS+=(--prerelease)
+          # A test branch is a pre-release as well
+          case "$GITHUB_REF_TYPE:$GITHUB_REF_NAME" in branch:main|branch:master|tag:*) ;; *) FLAGS+=(--prerelease) ;; esac
+          if [ "$FLOSS_SOURCE" != patched ] && [[ " ${FLAGS[*]} " != *--prerelease* ]]; then FLAGS+=(--prerelease); fi
           gh release create "$TAG" "$ZIP" build/update.json build/notes.md --target "$GITHUB_SHA" "${FLAGS[@]}" \
             --title "VoLTE Keeper v$VER (build $GITHUB_RUN_NUMBER)" \
             --notes-file build/notes.md --generate-notes

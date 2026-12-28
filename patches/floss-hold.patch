@@ -1,0 +1,208 @@
+diff --git a/app/build.gradle b/app/build.gradle
+index 5fdb63e..2633d1e 100644
+--- a/app/build.gradle
++++ b/app/build.gradle
+@@ -12,7 +12,7 @@ android {
+         minSdk 32
+         targetSdk 33
+         versionCode 67
+-        versionName "1.0-vk10"
++        versionName "1.0-vk11"
+ 
+         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+         /*externalNativeBuild {
+diff --git a/app/src/main/java/me/phh/ims/PhhMmTelFeature.kt b/app/src/main/java/me/phh/ims/PhhMmTelFeature.kt
+index c5628ee..3770fd1 100644
+--- a/app/src/main/java/me/phh/ims/PhhMmTelFeature.kt
++++ b/app/src/main/java/me/phh/ims/PhhMmTelFeature.kt
+@@ -54,6 +54,9 @@ class PhhMmTelFeature(val slotId: Int) : PhhMmTelFeatureProtected(slotId) {
+         return ImsCallProfile(callSessionType, callType)
+     }
+     // The dialer shows the Wi-Fi mark only when the call says it runs on IWLAN
++    private fun holdFailure() = android.telephony.ims.ImsReasonInfo(
++        android.telephony.ims.ImsReasonInfo.CODE_UNSPECIFIED, 0, null)
++
+     private fun setCallNetworkType(profile: ImsCallProfile, tech: Int) {
+         profile.setCallExtraInt("android.telephony.ims.extra.CALL_NETWORK_TYPE",
+             if (tech == REGISTRATION_TECH_IWLAN) android.telephony.TelephonyManager.NETWORK_TYPE_IWLAN
+@@ -153,6 +156,20 @@ class PhhMmTelFeature(val slotId: Int) : PhhMmTelFeatureProtected(slotId) {
+                 callListener = listener
+             }
+ 
++            override fun hold(profile: ImsStreamMediaProfile) {
++                sipHandler.setHold(true) { ok ->
++                    if (ok) callListener?.callSessionHeld(mCallProfile)
++                    else callListener?.callSessionHoldFailed(holdFailure())
++                }
++            }
++
++            override fun resume(profile: ImsStreamMediaProfile) {
++                sipHandler.setHold(false) { ok ->
++                    if (ok) callListener?.callSessionResumed(mCallProfile)
++                    else callListener?.callSessionResumeFailed(holdFailure())
++                }
++            }
++
+             override fun reject(reason: Int) {
+                 Rlog.d(TAG, "Rejecting call with reason $reason")
+             }
+@@ -370,6 +387,20 @@ class PhhMmTelFeature(val slotId: Int) : PhhMmTelFeatureProtected(slotId) {
+                     Rlog.d(TAG, "Deflecting call to $deflectNumber")
+                 }
+ 
++                override fun hold(profile: ImsStreamMediaProfile) {
++                    sipHandler.setHold(true) { ok ->
++                        if (ok) callListener?.callSessionHeld(callProfile)
++                        else callListener?.callSessionHoldFailed(holdFailure())
++                    }
++                }
++
++                override fun resume(profile: ImsStreamMediaProfile) {
++                    sipHandler.setHold(false) { ok ->
++                        if (ok) callListener?.callSessionResumed(callProfile)
++                        else callListener?.callSessionResumeFailed(holdFailure())
++                    }
++                }
++
+                 override fun reject(reason: Int) {
+                     sipHandler.rejectCall()
+                     Rlog.d(TAG, "Rejecting call $reason")
+diff --git a/app/src/main/java/me/phh/sip/SipHandler.kt b/app/src/main/java/me/phh/sip/SipHandler.kt
+index 1c6610d..4a9a0e1 100644
+--- a/app/src/main/java/me/phh/sip/SipHandler.kt
++++ b/app/src/main/java/me/phh/sip/SipHandler.kt
+@@ -412,6 +412,12 @@ class SipHandler(val ctxt: Context, val slotId: Int) {
+             // message without call-id should never happen, close connection
+             return false
+         }
++        val reinvite = pendingReinvite
++        if (reinvite != null && callId == reinvite.callId &&
++            response.headers["cseq"]?.firstOrNull() == reinvite.cseq) {
++            reinvite.onResponse(response)
++            return true
++        }
+         val responseCb = cbLock.withLock { responseCallbacks[callId] }
+         if (responseCb == null) {
+             // nothing to do
+@@ -1137,6 +1143,8 @@ a=sendrecv
+     private fun releaseCall() {
+         callStopped.set(true)
+         activeCallId = null
++        onHold.set(false)
++        pendingReinvite = null
+         currentCall?.imsMediaSession?.let { imsMediaManager.closeSession(it) }
+         currentCall?.rtpSocket?.close()
+         outgoingRtpSocket?.close()
+@@ -1239,7 +1247,7 @@ a=sendrecv
+                     0x03, 0x00, 0xd2, 0x00,
+                     dtmfEvent, (if (end) 0x80 else 0) or 10, (duration shr 8), (duration and 0xff),
+                 ).map { it.toUByte() }.toUByteArray().toByteArray()
+-                call.rtpSocket.send(DatagramPacket(buf, buf.size, call.rtpRemoteAddr, call.rtpRemotePort))
++                if (!onHold.get()) call.rtpSocket.send(DatagramPacket(buf, buf.size, call.rtpRemoteAddr, call.rtpRemotePort))
+             }
+             sequenceNumber++
+             if (++dtmfPacket >= 14) dtmfEvent = -1
+@@ -1345,7 +1353,7 @@ a=sendrecv
+                     ).map { it.toUByte() }.toUByteArray().toByteArray()
+                     firstPacket = false
+                     val buf = header + AmrWb.pack(encoderData, bufPos)
+-                    call.rtpSocket.send(DatagramPacket(buf, buf.size, call.rtpRemoteAddr, call.rtpRemotePort))
++                    if (!onHold.get()) call.rtpSocket.send(DatagramPacket(buf, buf.size, call.rtpRemoteAddr, call.rtpRemotePort))
+                     sequenceNumber++
+                     bufPos += frameSize
+                 }
+@@ -1389,7 +1397,7 @@ a=sendrecv
+ 
+                     val dgramPacket =
+                         DatagramPacket(buf, buf.size, call.rtpRemoteAddr, call.rtpRemotePort)
+-                    call.rtpSocket.send(dgramPacket)
++                    if (!onHold.get()) call.rtpSocket.send(dgramPacket)
+ 
+                     sequenceNumber++
+                     bufPos += frameSize
+@@ -1410,6 +1418,85 @@ a=sendrecv
+     }
+ 
+     var currentCall: Call? = null
++    private class Reinvite(val callId: String, val cseq: String, val onResponse: (SipResponse) -> Unit)
++    @Volatile private var pendingReinvite: Reinvite? = null
++    private val onHold = AtomicBoolean(false)
++    private var sdpVersion = 2
++
++    // Holds or resumes the active call with a re-INVITE. done(false) leaves the call as it was.
++    fun setHold(hold: Boolean, done: (Boolean) -> Unit) {
++        worker("hold", { done(false) }) {
++            val call = currentCall
++            val invite = incomingInvite
++            if (call == null || !callStarted.get()) {
++                done(false)
++                return@worker
++            }
++            // Same dialog fields as the BYE in terminateCall
++            val target: String
++            val dialog: SipHeadersMap
++            val owner: String
++            if (call.outgoing && call.remoteTarget != null) {
++                target = call.remoteTarget
++                dialog = call.callHeaders.filterKeys { it in listOf("from", "to", "call-id", "route") }
++                owner = "-"
++            } else if (!call.outgoing && invite != null) {
++                target = extractDestinationFromContact(invite.headers["contact"]!![0])
++                dialog = mapOf(
++                    "from" to call.callHeaders["to"]!!,
++                    "to" to invite.headers["from"]!!,
++                    "call-id" to invite.headers["call-id"]!!,
++                    "route" to invite.headers.getOrDefault("record-route", emptyList())
++                        .flatMap { it.split(Regex(",\\s*(?=<)")) })
++                owner = invite.destination.substringAfter("sip:").substringBefore("@")
++            } else {
++                done(false)
++                return@worker
++            }
++
++            sdpVersion++
++            val sdp = audioAnswerSdp(owner, call.rtpSocket.localPort, call.amrTrack, call.amrTrackDesc,
++                call.dtmfTrack, call.dtmfTrackDesc, wbFmtp = call.wbFmtp)
++                .toString(Charsets.UTF_8)
++                .replace(" 1 2 IN ", " 1 $sdpVersion IN ")
++                .replace("a=sendrecv", if (hold) "a=sendonly" else "a=sendrecv")
++                .toByteArray(Charsets.UTF_8)
++            val headers = commonHeaders + dialog + """
++                Contact: ${dialogContact()}
++                Content-Type: application/sdp
++                Supported: 100rel, replaces, timer
++                """.toSipHeadersMap() + accessNetworkInfo()
++            val request = SipRequest(SipMethod.INVITE, target, headers, sdp)
++            val cseq = request.headers["cseq"]!![0]
++            val number = cseq.substringBefore(" ")
++            val answered = AtomicBoolean(false)
++            val latch = java.util.concurrent.CountDownLatch(1)
++            var ok = false
++            pendingReinvite = Reinvite(request.headers["call-id"]!![0], cseq) { response ->
++                if (response.statusCode >= 200) {
++                    // Every final response is acknowledged, a retransmitted one again
++                    val success = response.statusCode < 300
++                    send(SipRequest(SipMethod.ACK, target,
++                        commonHeaders + dialog + ("cseq" to listOf("$number ACK")) +
++                            (if (success) emptyMap() else mapOf("via" to request.headers["via"]!!,
++                                "to" to response.headers["to"]!!))))
++                    if (answered.compareAndSet(false, true)) {
++                        ok = success
++                        if (success) onHold.set(hold)
++                        latch.countDown()
++                    }
++                }
++            }
++            if (!send(request)) {
++                done(false)
++                return@worker
++            }
++            latch.await(10, java.util.concurrent.TimeUnit.SECONDS)
++            Rlog.d(TAG, "${if (hold) "Hold" else "Resume"} ${if (ok) "accepted" else "failed"}")
++            done(ok)
++        }
++    }
++
+     fun acceptCall() {
+         worker("accept-call", ::dropCall) {
+             Rlog.d(TAG, "Accepting call")
