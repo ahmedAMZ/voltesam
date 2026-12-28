@@ -1,5 +1,11 @@
 # سجل التغييرات / Changelog
 
+## v1.4.20 (تجريبي)
+- انتظار المكالمات: الرد على مكالمة تانية مع وضع الأولى على Hold، والتبديل بينهم.
+
+**English**
+- Experimental call waiting: answer a second call with the first one on hold, and swap between them.
+
 ## v1.4.19 (تجريبي)
 - زرار Hold والرجوع للمكالمة. أول مرحلة من انتظار المكالمات.
 

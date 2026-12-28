@@ -69,6 +69,12 @@ if [ -f "$AMRWB" ]; then
     log "applying floss-hold.patch"
     git apply "$ROOT/patches/floss-hold.patch" >&2
     EXPECTED_VERSION="1.0-vk11"
+    # Experimental call waiting (needs Hold): delete the patch file to build without it
+    if [ -f "$ROOT/patches/floss-call-waiting.patch" ]; then
+      log "applying floss-call-waiting.patch"
+      git apply "$ROOT/patches/floss-call-waiting.patch" >&2
+      EXPECTED_VERSION="1.0-vk12"
+    fi
   fi
 fi
 
