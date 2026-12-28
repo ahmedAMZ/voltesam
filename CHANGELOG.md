@@ -1,5 +1,11 @@
 # سجل التغييرات / Changelog
 
+## v1.4.24 (تجريبي)
+- تعلية صوت الطرف التاني حوالي 6dB.
+
+**English**
+- Experimental: received voice about 6 dB louder.
+
 ## v1.4.23 (تجريبي)
 - تقليل تقطيع الصوت المستقبَل: jitter buffer، وbuffer أكبر للسماعة، وأولوية أعلى لـ threads الصوت.
 
