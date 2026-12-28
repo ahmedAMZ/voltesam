@@ -96,6 +96,12 @@ if [ -f "$ROOT/patches/floss-call-waiting.patch" ] && [ -f "$ROOT/patches/floss-
   git apply "$ROOT/patches/floss-call-waiting-hold.patch" >&2
 fi
 
+# UT (supplementary services) over XCAP: call waiting query. Needs the persist.voltekeeper.xcap_root property.
+if [ -f "$ROOT/patches/floss-ut-xcap.patch" ]; then
+  log "applying floss-ut-xcap.patch"
+  git apply "$ROOT/patches/floss-ut-xcap.patch" >&2
+fi
+
 # Smoother call audio: jitter buffer, bigger AudioTrack buffer, audio thread priority
 if [ -f "$AMRWB" ]; then
   log "applying audio jitter buffer"

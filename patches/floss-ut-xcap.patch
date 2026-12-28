@@ -1,0 +1,127 @@
+diff -ruN ut-before/app/src/main/java/me/phh/ims/PhhMmTelFeature.kt floss-try/app/src/main/java/me/phh/ims/PhhMmTelFeature.kt
+--- a/app/src/main/java/me/phh/ims/PhhMmTelFeature.kt	2026-12-28 18:24:49.009528260 +0200
++++ b/app/src/main/java/me/phh/ims/PhhMmTelFeature.kt	2026-12-28 22:50:38.744625599 +0200
+@@ -293,7 +293,7 @@
+ 
+     override fun getUt(): ImsUtImplBase {
+         Rlog.d(TAG, "$slotId getUt")
+-        return ImsUtImplBase()
++        return PhhUt { sipHandlerOrNull() }
+     }
+ 
+     override fun onFeatureReady() {
+diff -ruN ut-before/app/src/main/java/me/phh/ims/PhhUt.kt floss-try/app/src/main/java/me/phh/ims/PhhUt.kt
+--- a/app/src/main/java/me/phh/ims/PhhUt.kt	1970-01-01 02:00:00.000000000 +0200
++++ b/app/src/main/java/me/phh/ims/PhhUt.kt	2026-12-28 22:50:37.584625558 +0200
+@@ -0,0 +1,95 @@
++package me.phh.ims
++
++import android.net.Network
++import android.telephony.ims.ImsReasonInfo
++import android.telephony.ims.ImsSsInfo
++import android.telephony.ims.ImsUtListener
++import android.telephony.ims.stub.ImsUtImplBase
++import me.phh.log.Rlog
++import me.phh.sip.SipHandler
++import java.io.IOException
++import java.net.HttpURLConnection
++import java.net.URL
++import java.util.concurrent.atomic.AtomicInteger
++import javax.xml.parsers.DocumentBuilderFactory
++
++// Supplementary services (UT) over XCAP (3GPP TS 24.623), used for call waiting queries.
++// The XCAP root comes from the persist.voltekeeper.xcap_root property, e.g. https://xcap.example.net/xcap-root
++// (set with: su -c "setprop persist.voltekeeper.xcap_root https://..."). Without it UT reports an error.
++class PhhUt(private val sipProvider: () -> SipHandler?) : ImsUtImplBase() {
++    private var listener: ImsUtListener? = null
++    private val nextId = AtomicInteger(1)
++
++    override fun setListener(l: ImsUtListener?) {
++        listener = l
++        super.setListener(l)
++    }
++
++    override fun queryCallWaiting(): Int {
++        val id = nextId.getAndIncrement()
++        Thread {
++            val l = listener
++            try {
++                val active = fetchCallWaitingActive()
++                Rlog.d(TAG, "call waiting over XCAP: $active")
++                l?.onUtConfigurationCallWaitingQueried(
++                    id,
++                    arrayOf(ImsSsInfo(if (active) ImsSsInfo.ENABLED else ImsSsInfo.DISABLED, null))
++                )
++            } catch (e: Exception) {
++                Rlog.w(TAG, "call waiting query failed: ${e.message}")
++                l?.onUtConfigurationQueryFailed(
++                    id,
++                    ImsReasonInfo(ImsReasonInfo.CODE_UT_NETWORK_ERROR, 0, e.message ?: "UT error")
++                )
++            }
++        }.start()
++        return id
++    }
++
++    private fun xcapRoot(): String? {
++        val value = try {
++            Class.forName("android.os.SystemProperties")
++                .getMethod("get", String::class.java, String::class.java)
++                .invoke(null, "persist.voltekeeper.xcap_root", "") as String
++        } catch (e: Exception) {
++            ""
++        }
++        return value.trim().trimEnd('/').takeIf { it.isNotEmpty() }
++    }
++
++    private fun fetchCallWaitingActive(): Boolean {
++        val root = xcapRoot() ?: throw IOException("XCAP root not set")
++        val sip = sipProvider() ?: throw IOException("SIM not ready")
++        val network: Network = sip.xcapNetwork() ?: throw IOException("IMS network not ready")
++        val xui = sip.userIdentity()
++        if (xui.isEmpty()) throw IOException("Subscriber identity not known")
++
++        val url = URL("$root/simservs.ngn.etsi.org/users/$xui/simservs.xml")
++        val conn = network.openConnection(url) as HttpURLConnection
++        try {
++            conn.requestMethod = "GET"
++            conn.connectTimeout = 10_000
++            conn.readTimeout = 10_000
++            val code = conn.responseCode
++            if (code == 401 || code == 407) throw IOException("XCAP needs authentication ($code)")
++            if (code != 200) throw IOException("XCAP HTTP $code")
++
++            val doc = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
++                .newDocumentBuilder()
++                .parse(conn.inputStream)
++            val waiting = doc.getElementsByTagNameNS("*", "call-waiting").item(0)
++                ?: throw IOException("No call-waiting element in simservs")
++            val active = (waiting as org.w3c.dom.Element)
++                .getElementsByTagNameNS("*", "active").item(0)
++                ?: throw IOException("No active element in call-waiting")
++            return active.textContent.trim() == "true"
++        } finally {
++            conn.disconnect()
++        }
++    }
++
++    companion object {
++        private const val TAG = "PhhUt"
++    }
++}
+diff -ruN ut-before/app/src/main/java/me/phh/sip/SipHandler.kt floss-try/app/src/main/java/me/phh/sip/SipHandler.kt
+--- a/app/src/main/java/me/phh/sip/SipHandler.kt	2026-12-28 21:41:42.590824150 +0200
++++ b/app/src/main/java/me/phh/sip/SipHandler.kt	2026-12-28 22:50:38.332625585 +0200
+@@ -707,6 +707,12 @@
+         startKeepalive()
+     }
+ 
++    // Network used for XCAP (UT) requests; null until the IMS network is up
++    fun xcapNetwork(): Network? = imsNetwork
++
++    // Our SIP identity, used as the XCAP user (XUI) in simservs document paths
++    fun userIdentity(): String = mySip
++
+     fun getVolteNetwork() {
+         // TODO add something similar for VoWifi ipsec tunnel?
+         Rlog.d(TAG, "Requesting IMS network")
