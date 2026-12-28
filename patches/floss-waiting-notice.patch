@@ -1,0 +1,69 @@
+diff --git a/app/src/main/java/me/phh/ims/PhhMmTelFeature.kt b/app/src/main/java/me/phh/ims/PhhMmTelFeature.kt
+index 2155238..32e04c3 100644
+--- a/app/src/main/java/me/phh/ims/PhhMmTelFeature.kt
++++ b/app/src/main/java/me/phh/ims/PhhMmTelFeature.kt
+@@ -52,6 +52,21 @@ class PhhMmTelFeature(val slotId: Int) : PhhMmTelFeatureProtected(slotId) {
+         return ImsCallProfile(callSessionType, callType)
+     }
+     // The dialer shows the Wi-Fi mark only when the call says it runs on IWLAN
++    private fun showRemoteCallWaiting(listener: ImsCallSessionListener?) {
++        Rlog.d(TAG, "The called party is on another call")
++        // Telephony's own notice (MO code 3: call is waiting), not every dialer shows it
++        listener?.callSessionSuppServiceReceived(
++            android.telephony.ims.ImsSuppServiceNotification(0, 3, 0, 0, "", emptyArray<String>()))
++        // So show a message of our own too
++        android.os.Handler(android.os.Looper.getMainLooper()).post {
++            val context = android.app.ActivityThread.currentApplication() ?: return@post
++            val arabic = java.util.Locale.getDefault().language == "ar"
++            val text = if (arabic) "المكالمة في الانتظار، الطرف الآخر معه مكالمة"
++                else "Call waiting: the other party is on another call"
++            android.widget.Toast.makeText(context, text, android.widget.Toast.LENGTH_LONG).show()
++        }
++    }
++
+     private fun holdFailure() = android.telephony.ims.ImsReasonInfo(
+         android.telephony.ims.ImsReasonInfo.CODE_UNSPECIFIED, 0, null)
+ 
+@@ -171,6 +186,7 @@ class PhhMmTelFeature(val slotId: Int) : PhhMmTelFeatureProtected(slotId) {
+                         callListener?.callSessionInitiated(mCallProfile)
+                     }
+                 }
++                sipHandler.onRemoteCallWaiting = { showRemoteCallWaiting(callListener) }
+                 val id = sipHandler.call(callee)
+                 sipCallId = id
+                 endHandlers[id] = { map ->
+diff --git a/app/src/main/java/me/phh/sip/SipHandler.kt b/app/src/main/java/me/phh/sip/SipHandler.kt
+index 0d73792..70ab3f1 100644
+--- a/app/src/main/java/me/phh/sip/SipHandler.kt
++++ b/app/src/main/java/me/phh/sip/SipHandler.kt
+@@ -193,6 +193,8 @@ class SipHandler(val ctxt: Context, val slotId: Int) {
+         null
+     var onCancelledCall: ((handle: Object, from: String, extras: Map<String, String>) -> Unit)? =
+         null
++    // The called party already has a call and is being told about ours (3GPP TS 24.615)
++    var onRemoteCallWaiting: (() -> Unit)? = null
+     var onOutgoingCallProgress: ((statusCode: Int, localRingback: Boolean) -> Unit)? = null
+     private val smsLock = ReentrantLock()
+     private var smsToken = 0
+@@ -1779,6 +1781,7 @@ a=sendrecv
+             outgoingInvite = msg
+             var ringing = false
+             var networkEarlyMedia = false
++            var remoteWaiting = false
+             setResponseCallback(msg.headers["call-id"]!![0]) { r: SipResponse ->
+                 // Late answers of a call that is not the current one must not touch the current one
+                 if (activeCallId != callId) return@setResponseCallback false
+@@ -1807,6 +1810,13 @@ a=sendrecv
+                         return@setResponseCallback false
+                     }
+                     if (resp.statusCode == 180) ringing = true
++                    val alertInfo = resp.headers["alert-info"].orEmpty()
++                    if (alertInfo.isNotEmpty()) Rlog.d(TAG, "Alert-Info: $alertInfo")
++                    if (!remoteWaiting && (resp.statusCode == 182 ||
++                            alertInfo.any { it.contains("call-waiting", ignoreCase = true) })) {
++                        remoteWaiting = true
++                        onRemoteCallWaiting?.invoke()
++                    }
+                     // RFC 5009: the last P-Early-Media decides whether the network sends the ringback
+                     resp.headers["p-early-media"]?.let { pem ->
+                         networkEarlyMedia = pem.any { it.lowercase().contains(Regex("sendrecv|sendonly")) }

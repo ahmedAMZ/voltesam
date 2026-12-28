@@ -1,5 +1,17 @@
 # سجل التغييرات / Changelog
 
+## v1.4.22 (تجريبي)
+- رسالة على الشاشة لما الشخص اللي بتتصل بيه يكون معاه مكالمة تانية.
+
+**English**
+- A message when the person you call is on another call.
+
+## v1.4.21 (تجريبي)
+- دمج مكالمتين في مكالمة جماعية من خلال سيرفر الشبكة.
+
+**English**
+- Experimental network conference: merge two calls.
+
 ## v1.4.20 (تجريبي)
 - انتظار المكالمات: الرد على مكالمة تانية مع وضع الأولى على Hold، والتبديل بينهم.
 

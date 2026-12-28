@@ -74,6 +74,17 @@ if [ -f "$AMRWB" ]; then
       log "applying floss-call-waiting.patch"
       git apply "$ROOT/patches/floss-call-waiting.patch" >&2
       EXPECTED_VERSION="1.0-vk12"
+      # Experimental network conference (needs call waiting): delete the patch file to build without it
+      if [ -f "$ROOT/patches/floss-conference.patch" ]; then
+        log "applying floss-conference.patch"
+        git apply "$ROOT/patches/floss-conference.patch" >&2
+        EXPECTED_VERSION="1.0-vk13"
+      fi
+      # Message when the person you call is on another call
+      if [ -f "$ROOT/patches/floss-waiting-notice.patch" ]; then
+        log "applying floss-waiting-notice.patch"
+        git apply "$ROOT/patches/floss-waiting-notice.patch" >&2
+      fi
     fi
   fi
 fi

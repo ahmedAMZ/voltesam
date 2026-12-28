@@ -1,6 +1,6 @@
 id=voltekeeper
 name=VoLTE Keeper (Floss IMS + watchdog)
-version=v1.4.20
-versionCode=27
+version=v1.4.22
+versionCode=29
 author=Ahmad
 description=VoLTE, HD voice & smooth VoWiFi with Wi-Fi call icon | مكالمات VoLTE وHD، وVoWiFi بكفاءة بدون تقطيع مع علامة الواي فاي. Tested: Galaxy A05s, Vodafone EG.

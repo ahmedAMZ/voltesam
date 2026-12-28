@@ -1,0 +1,360 @@
+diff --git a/app/build.gradle b/app/build.gradle
+index ea887b7..745802c 100644
+--- a/app/build.gradle
++++ b/app/build.gradle
+@@ -12,7 +12,7 @@ android {
+         minSdk 32
+         targetSdk 33
+         versionCode 67
+-        versionName "1.0-vk12"
++        versionName "1.0-vk13"
+ 
+         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+         /*externalNativeBuild {
+diff --git a/app/src/main/java/me/phh/ims/PhhMmTelFeature.kt b/app/src/main/java/me/phh/ims/PhhMmTelFeature.kt
+index 2155238..39e9f8e 100644
+--- a/app/src/main/java/me/phh/ims/PhhMmTelFeature.kt
++++ b/app/src/main/java/me/phh/ims/PhhMmTelFeature.kt
+@@ -58,6 +58,39 @@ class PhhMmTelFeature(val slotId: Int) : PhhMmTelFeatureProtected(slotId) {
+     // What to tell telephony when a call ends, by SIP call id
+     private val endHandlers = java.util.concurrent.ConcurrentHashMap<String, (Map<String, String>) -> Unit>()
+ 
++    private val deferredEnds = mutableListOf<Map<String, String>>()
++    private var merging = false
++
++    private fun mergeCalls(id: String, listener: ImsCallSessionListener?, profile: ImsCallProfile,
++                           adopt: (String) -> Unit) {
++        synchronized(deferredEnds) {
++            if (merging) return
++            merging = true
++        }
++        listener?.callSessionMergeStarted(null as ImsCallSessionImplBase?, profile)
++        var conference: String? = null
++        sipHandler.merge(id, { conferenceId ->
++            conference = conferenceId
++            endHandlers[conferenceId] = {}
++        }) { ok ->
++            val conferenceId = conference
++            if (ok && conferenceId != null) {
++                // This session lives on as the conference, its old SIP dialog may end silently
++                endHandlers.remove(id)?.let { endHandlers[conferenceId] = it }
++                adopt(conferenceId)
++                listener?.callSessionMergeComplete(null as ImsCallSessionImplBase?)
++                listener?.callSessionMultipartyStateChanged(true)
++            } else {
++                listener?.callSessionMergeFailed(holdFailure())
++            }
++            synchronized(deferredEnds) {
++                merging = false
++                deferredEnds.forEach { endHandlers.remove(it["call-id"])?.invoke(it) }
++                deferredEnds.clear()
++            }
++        }
++    }
++
+     private fun reportEnd(map: Map<String, String>, state: Int, listener: ImsCallSessionListener?) {
+         val statusCode = map["statusCode"]?.toInt() ?: -1
+         val lost = map["lost"] != null
+@@ -102,6 +135,7 @@ class PhhMmTelFeature(val slotId: Int) : PhhMmTelFeatureProtected(slotId) {
+             private val mCallId = randomBytes(12).toHex()
+             private var mCallProfile = profile
+             private var sipCallId: String? = null
++            private var multiparty = false
+             private var outgoingState = State.IDLE
+             private var callListener: ImsCallSessionListener? = null
+             override fun startDtmf(c: Char) {
+@@ -204,6 +238,16 @@ class PhhMmTelFeature(val slotId: Int) : PhhMmTelFeatureProtected(slotId) {
+                 }
+             }
+ 
++            override fun merge() {
++                val id = sipCallId ?: return
++                mergeCalls(id, callListener, mCallProfile) { conference ->
++                    sipCallId = conference
++                    multiparty = true
++                }
++            }
++
++            override fun isMultiparty(): Boolean = multiparty
++
+             override fun reject(reason: Int) {
+                 Rlog.d(TAG, "Rejecting call with reason $reason")
+             }
+@@ -360,7 +404,8 @@ class PhhMmTelFeature(val slotId: Int) : PhhMmTelFeatureProtected(slotId) {
+                     ImsStreamMediaProfile.RTT_MODE_DISABLED,
+                 ))
+ 
+-            val sipCallId = extras["call-id"]!!
++            var sipCallId = extras["call-id"]!!
++            var multiparty = false
+             var callListener: ImsCallSessionListener? = null
+             endHandlers[sipCallId] = { map -> reportEnd(map, State.IDLE, callListener) }
+             setCallNetworkType(callProfile, handler.registrationTech)
+@@ -437,6 +482,16 @@ class PhhMmTelFeature(val slotId: Int) : PhhMmTelFeatureProtected(slotId) {
+                     }
+                 }
+ 
++                override fun merge() {
++                    val id = sipCallId
++                    mergeCalls(id, callListener, callProfile) { conference ->
++                        sipCallId = conference
++                        multiparty = true
++                    }
++                }
++
++                override fun isMultiparty(): Boolean = multiparty
++
+                 override fun reject(reason: Int) {
+                     sipHandler.rejectCall(sipCallId)
+                     Rlog.d(TAG, "Rejecting call $reason")
+@@ -451,7 +506,10 @@ class PhhMmTelFeature(val slotId: Int) : PhhMmTelFeatureProtected(slotId) {
+             useAndroidCallAudio()
+         }
+         handler.onCancelledCall = { _: Object, _: String, map: Map<String, String> ->
+-            endHandlers.remove(map["call-id"])?.invoke(map)
++            // While merging, hang-ups of the old calls wait until telephony has the result
++            synchronized(deferredEnds) {
++                if (merging) deferredEnds.add(map) else endHandlers.remove(map["call-id"])?.invoke(map)
++            }
+         }
+ 
+         currentSip = handler
+diff --git a/app/src/main/java/me/phh/sip/SipHandler.kt b/app/src/main/java/me/phh/sip/SipHandler.kt
+index 0d73792..968e1ef 100644
+--- a/app/src/main/java/me/phh/sip/SipHandler.kt
++++ b/app/src/main/java/me/phh/sip/SipHandler.kt
+@@ -1045,7 +1045,7 @@ class SipHandler(val ctxt: Context, val slotId: Int) {
+     }
+ 
+     fun handleUpdate(request: SipRequest): Int {
+-        if (parked != null && request.headers["call-id"]?.firstOrNull() == parked?.id) return 200
++        if (findParked(request.headers["call-id"]?.firstOrNull()) != null) return 200
+         val call = currentCall
+         if (call == null || request.headers["call-id"]?.firstOrNull() != activeCallId) return 481
+         val ipType = if(call.rtpRemoteAddr is Inet6Address) "IP6" else "IP4"
+@@ -1125,8 +1125,8 @@ a=sendrecv
+ 
+     fun handleCancel(request: SipRequest): Int {
+         val callId = request.headers["call-id"]?.firstOrNull()
+-        if (callId != null && callId == parked?.id) {
+-            releaseParked()
++        if (findParked(callId) != null) {
++            releaseParked(callId)
+             return 200
+         }
+         if (callId == null || callId != activeCallId) {
+@@ -1156,10 +1156,7 @@ a=sendrecv
+         outgoingInvite = null
+         incomingInvite = null
+         synchronized(prAckWaitLock) { prAckWaitLock.notifyAll() }
+-        parked?.let {
+-            parked = null
+-            restore(it)
+-        }
++        if (parked.isNotEmpty()) restore(parked.removeAt(parked.size - 1))
+     }
+ 
+     private fun dropCall() {
+@@ -1205,7 +1202,7 @@ a=sendrecv
+     // Keypad digits are sent by the uplink thread as RFC 4733 events
+ 
+     fun sendDtmf(callId: String, digit: Char) {
+-        val state = parked?.takeIf { it.id == callId }?.media ?: media.takeIf { activeCallId == callId } ?: return
++        val state = findParked(callId)?.media ?: media.takeIf { activeCallId == callId } ?: return
+         val event = "0123456789*#ABCD".indexOf(digit.uppercaseChar())
+         if (event < 0 || !state.started.get() || state.stopped.get()) return
+         Rlog.d(TAG, "Queueing DTMF event")
+@@ -1662,7 +1659,7 @@ a=sendrecv
+      */
+ 
+     var respInFlight: SipResponse? = null
+-    fun call(phoneNumber: String): String {
++    fun call(phoneNumber: String, requestUri: String? = null): String {
+         if (!imsReady || controlSocketOrNull() == null) {
+             // Failing in INITIATED state lets telephony redial over CS
+             Rlog.w(TAG, "Not registered, failing the call")
+@@ -1673,7 +1670,7 @@ a=sendrecv
+             }, 300L)
+             return id
+         }
+-        if (activeCallId != null && parked == null) parkCurrent()
++        if (activeCallId != null) parkCurrent()
+         media = MediaState()
+         currentCall = null
+         val callIdHeader = generateCallId()
+@@ -1732,7 +1729,7 @@ a=sendrecv
+ 
+             // RFC 3966 5.1.5: global numbers (+...) must not carry phone-context; some IMS cores silently drop them
+             val dial = (PhoneNumberUtils.stripSeparators(phoneNumber) ?: phoneNumber).trim()
+-            val to = if (dial.startsWith("+")) {
++            val to = requestUri ?: if (dial.startsWith("+")) {
+                 "tel:$dial"
+             } else {
+                 "tel:$dial;phone-context=ims.mnc$mnc.mcc$mcc.3gppnetwork.org"
+@@ -2120,7 +2117,8 @@ a=sendrecv
+         val outSocket: DatagramSocket?,
+         val media: MediaState,
+     )
+-    @Volatile private var parked: Slot? = null
++    private val parked = java.util.concurrent.CopyOnWriteArrayList<Slot>()
++    private fun findParked(callId: String?): Slot? = parked.firstOrNull { it.id == callId }
+ 
+     private fun currentSlot(): Slot? = activeCallId?.let {
+         Slot(it, currentCall, incomingInvite, outgoingInvite, outgoingRtpSocket, media)
+@@ -2135,9 +2133,9 @@ a=sendrecv
+         media = slot.media
+     }
+ 
+-    // Sets the current call aside (its media threads live on) to make room for a second one
++    // Sets the current call aside (its media threads live on) to make room for another one
+     @Synchronized private fun parkCurrent() {
+-        parked = currentSlot() ?: return
++        parked.add(currentSlot() ?: return)
+         activeCallId = null
+         currentCall = null
+         incomingInvite = null
+@@ -2145,24 +2143,112 @@ a=sendrecv
+         outgoingRtpSocket = null
+     }
+ 
+-    // Makes the given call the current one, the other one gets parked
++    // Makes the given call the current one, the previous one gets parked
+     @Synchronized private fun select(callId: String?) {
+-        val other = parked ?: return
+-        if (other.id != callId) return
+-        parked = currentSlot()
++        val other = findParked(callId) ?: return
++        parked.remove(other)
++        currentSlot()?.let { parked.add(it) }
+         restore(other)
+     }
+ 
+-    // The far end ended the parked call
+-    @Synchronized private fun releaseParked() {
+-        val slot = parked ?: return
+-        parked = null
++    // The far end ended a parked call
++    @Synchronized private fun releaseParked(callId: String?) {
++        val slot = findParked(callId) ?: return
++        parked.remove(slot)
+         slot.media.stopped.set(true)
+         slot.call?.rtpSocket?.close()
+         slot.outSocket?.close()
+         onCancelledCall?.invoke(Object(), "", mapOf("call-id" to slot.id))
+     }
+ 
++    // The request URI that replaces one of our dialogs: RFC 3515 Refer-To with RFC 3891 Replaces
++    private fun referTarget(slot: Slot): String? {
++        val call = slot.call ?: return null
++        val local = (if (call.outgoing) call.callHeaders["from"] else call.callHeaders["to"])?.firstOrNull() ?: return null
++        val remote = (if (call.outgoing) call.callHeaders["to"] else slot.inInvite?.headers?.get("from"))?.firstOrNull()
++            ?: return null
++        fun tag(header: String) = Regex(";tag=([^;>]+)").find(header)?.groupValues?.get(1)
++        val uri = Regex("<([^>]*)>").find(remote)?.groupValues?.get(1) ?: remote.substringBefore(";")
++        val replaces = "${slot.id};to-tag=${tag(remote) ?: return null};from-tag=${tag(local) ?: return null}"
++        val encoded = java.net.URLEncoder.encode(replaces, "UTF-8").replace("+", "%20")
++        return "$uri?Replaces=$encoded&Require=replaces"
++    }
++
++    // Asks the conference server, inside our dialog with it, to take over one participant
++    private fun refer(conference: Call, uri: String): Boolean {
++        val target = conference.remoteTarget ?: return false
++        val dialog = conference.callHeaders.filterKeys { it in listOf("from", "to", "call-id", "route") }
++        val headers = commonHeaders + dialog + mapOf(
++            "refer-to" to listOf("<$uri>"),
++            "referred-by" to listOf("<$mySip>"),
++            "contact" to listOf(dialogContact())) + accessNetworkInfo()
++        val request = SipRequest(SipMethod.REFER, target, headers)
++        val latch = java.util.concurrent.CountDownLatch(1)
++        var ok = false
++        pendingReinvite = Reinvite(request.headers["call-id"]!![0], request.headers["cseq"]!![0]) { response ->
++            if (response.statusCode >= 200) {
++                ok = response.statusCode < 300
++                Rlog.d(TAG, "REFER answered ${response.statusCode}")
++                latch.countDown()
++            }
++        }
++        if (!send(request)) return false
++        latch.await(10, java.util.concurrent.TimeUnit.SECONDS)
++        return ok
++    }
++
++    private fun holdAndWait(callId: String, hold: Boolean): Boolean {
++        val latch = java.util.concurrent.CountDownLatch(1)
++        var ok = false
++        setHold(callId, hold) { ok = it; latch.countDown() }
++        latch.await(12, java.util.concurrent.TimeUnit.SECONDS)
++        return ok
++    }
++
++    // Network conference (3GPP TS 24.147): call the conference factory, then REFER both calls into it
++    fun merge(activeId: String, onConference: (String) -> Unit, done: (Boolean) -> Unit) {
++        worker("merge", { done(false) }) {
++            select(activeId)
++            val slots = listOfNotNull(currentSlot()) + parked
++            val targets = slots.mapNotNull { referTarget(it) }
++            if (activeCallId != activeId || slots.size != 2 || targets.size != 2 ||
++                slots.any { !it.media.started.get() }) {
++                Rlog.w(TAG, "Merge needs two established calls")
++                done(false)
++                return@worker
++            }
++            val wasHeld = media.held.get()
++            if (!wasHeld && !holdAndWait(activeId, true)) {
++                done(false)
++                return@worker
++            }
++
++            val answered = java.util.concurrent.CountDownLatch(1)
++            onOutgoingCallProgress = { status, _ -> if (status == 200) answered.countDown() }
++            val conferenceId = call("", "sip:mmtel@conf-factory.ims.mnc$mnc.mcc$mcc.3gppnetwork.org")
++            onConference(conferenceId)
++            var waited = 0
++            while (!answered.await(500, java.util.concurrent.TimeUnit.MILLISECONDS) &&
++                activeCallId == conferenceId && waited < 60) waited++
++            // The 200 OK is reported before the dialog is stored
++            if (answered.count == 0L) Thread.sleep(1500)
++            val conference = currentCall.takeIf { activeCallId == conferenceId && answered.count == 0L }
++            val accepted = if (conference == null) 0 else targets.count { refer(conference, it) }
++            Rlog.d(TAG, "Merge: conference ${conference != null}, $accepted of 2 calls moved")
++
++            if (accepted != 2) {
++                terminateCall(conferenceId)
++                if (!wasHeld) holdAndWait(activeId, false)
++                done(false)
++                return@worker
++            }
++            done(true)
++            // The network normally hangs up the replaced calls itself
++            Thread.sleep(8000)
++            slots.forEach { slot -> if (findParked(slot.id) != null) terminateCall(slot.id) }
++        }
++    }
++
+     fun acceptCall(callId: String) { select(callId); acceptCall() }
+     fun rejectCall(callId: String) { select(callId); rejectCall() }
+     fun terminateCall(callId: String) {
+@@ -2255,9 +2341,9 @@ ${qosLines}a=sendrecv
+         val callId = request.headers["call-id"]?.firstOrNull() ?: return 400
+         if (activeCallId != null) {
+             if (callId == activeCallId) return handleReinvite(request, currentCall)
+-            parked?.let { if (callId == it.id) return handleReinvite(request, it.call) }
++            findParked(callId)?.let { return handleReinvite(request, it.call) }
+             // Call waiting: one other call, and only once the first one is up
+-            if (parked != null || !callStarted.get()) {
++            if (parked.isNotEmpty() || !callStarted.get()) {
+                 Rlog.w(TAG, "INVITE $callId while call $activeCallId is active")
+                 return 486
+             }
+diff --git a/app/src/main/java/me/phh/sip/SipMessage.kt b/app/src/main/java/me/phh/sip/SipMessage.kt
+index c92c2bb..40cf0c3 100644
+--- a/app/src/main/java/me/phh/sip/SipMessage.kt
++++ b/app/src/main/java/me/phh/sip/SipMessage.kt
+@@ -17,6 +17,7 @@ enum class SipMethod {
+     MESSAGE,
+     UPDATE,
+     NOTIFY,
++    REFER,
+ }
+ 
+ typealias SipStatusCode = Int
