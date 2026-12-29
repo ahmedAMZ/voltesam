@@ -1,5 +1,12 @@
 # سجل التغييرات / Changelog
 
+## v2.0.7 (تجريبي)
+
+- إصلاح خطأ `Call settings error: Network or SIM card error` في صفحة *Additional settings* (`patches/floss-ut-xcap.patch`):
+  - السبب: AOSP `ImsPhone.isCsRetryException()` لا يفعّل الرجوع إلى CS (`mDefaultPhone`) إلا مع `ImsReasonInfo.CODE_LOCAL_CALL_CS_RETRY_REQUIRED` (`146`). الكود القديم `CODE_UT_NOT_SUPPORTED` (`801`) كان يتحول إلى `REQUEST_NOT_SUPPORTED` من غير CSFB ويظهر الخطأ في الصورة.
+  - تم تغيير `PhhUt.kt` ليرجع `CODE_LOCAL_CALL_CS_RETRY_REQUIRED` (`146`) عند فشل XCAP (لـ `queryCallWaiting`/`updateCallWaiting`) ولكل الخدمات التي يغطيها `ImsPhone.sendResponseOrRetryOnCsfbSs()` (`CallForward`, `CallBarring`, `CallWaiting`, `CLIR`, `queryCLIP`).
+  - الإبقاء على `CODE_UT_NOT_SUPPORTED` (`801`) للعمليات التي لا تملك فرع CSFB في `ImsPhone` (`updateCLIP`, `COLR`, `COLP`) لمنع تعليق الاستعلام.
+
 ## v2.0.6 (تجريبي)
 
 - إصلاح مشكلة `Ut interface not available` وانتظار المكالمات على VoLTE (`patches/floss-ut-xcap.patch`):

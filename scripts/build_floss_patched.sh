@@ -98,7 +98,8 @@ fi
 
 # UT (supplementary services) over XCAP: advertises CAPABILITY_TYPE_UT, caches PhhUt, auto-derives
 # the 3GPP XCAP host (or persist.voltekeeper.xcap_root), supports TS 24.615 communication-waiting
-# GET/PUT, and reports CODE_UT_NOT_SUPPORTED cleanly for CS fallback when XCAP is unavailable.
+# GET/PUT, and reports CODE_LOCAL_CALL_CS_RETRY_REQUIRED (146) so AOSP ImsPhone falls back to CS
+# when XCAP is unavailable or for CSFB-capable unimplemented services.
 if [ -f "$ROOT/patches/floss-ut-xcap.patch" ]; then
   log "applying floss-ut-xcap.patch"
   git apply "$ROOT/patches/floss-ut-xcap.patch" >&2
@@ -208,6 +209,8 @@ if [ -f "$ROOT/patches/floss-ut-xcap.patch" ]; then
     || { log "UT patch (updateCallWaiting) not present in the built dex"; exit 1; }
   grep -qa "notifyCurrentCapabilities" "$W/all.dex" \
     || { log "UT patch (notifyCurrentCapabilities) not present in the built dex"; exit 1; }
+  grep -qa "CS retry (CODE_LOCAL_CALL_CS_RETRY_REQUIRED)" "$W/all.dex" \
+    || { log "UT CSFB fix (CODE_LOCAL_CALL_CS_RETRY_REQUIRED) not present in the built dex"; exit 1; }
 fi
 if [ -f "$ROOT/patches/floss-call-waiting-fix.patch" ] && ! grep -qa "Incoming waiting INVITE" "$W/all.dex"; then
   log "call waiting fix patch not present in the built dex"; exit 1

@@ -76,10 +76,10 @@ index 2cdc870..10f1256 100644
  }
 diff --git a/app/src/main/java/me/phh/ims/PhhUt.kt b/app/src/main/java/me/phh/ims/PhhUt.kt
 new file mode 100644
-index 0000000..557ad36
+index 0000000..49ddb3e
 --- /dev/null
 +++ b/app/src/main/java/me/phh/ims/PhhUt.kt
-@@ -0,0 +1,291 @@
+@@ -0,0 +1,321 @@
 +package me.phh.ims
 +
 +import android.net.Network
@@ -101,9 +101,12 @@ index 0000000..557ad36
 +// <communication-waiting active="true|false"/>).
 +// Tries persist.voltekeeper.xcap_root first if set, then derives the standard 3GPP XCAP host
 +// from the SIM home realm (xcap.ims.mnc<MNC>.mcc<MCC>.pub.3gppnetwork.org, then without ".pub").
-+// Returns CODE_UT_NOT_SUPPORTED when XCAP is unavailable/unauthenticated or for unimplemented
-+// supplementary services so Android can fall back cleanly to CS instead of reporting
-+// "Ut interface not available" or INVALID_RESULT (-1).
++// Returns CODE_LOCAL_CALL_CS_RETRY_REQUIRED (146) when XCAP is unavailable or for CSFB-capable
++// unimplemented supplementary services because AOSP ImsPhone.isCsRetryException() only falls back
++// to CS (mDefaultPhone) for code 146. CODE_UT_NOT_SUPPORTED (801) maps to REQUEST_NOT_SUPPORTED
++// with no CS fallback, causing Dialer to show "Network or SIM card error".
++// Services with no CSFB handler in ImsPhone.sendResponseOrRetryOnCsfbSs() (COLR/COLP/updateCLIP)
++// still return CODE_UT_NOT_SUPPORTED so callers never hang.
 +class PhhUt(private val sipProvider: () -> SipHandler?) : ImsUtImplBase() {
 +    @Volatile private var listener: ImsUtListener? = null
 +    private val nextId = AtomicInteger(1)
@@ -136,52 +139,76 @@ index 0000000..557ad36
 +        listener?.onUtConfigurationUpdated(id)
 +    }
 +
-+    // Return valid request ids and report CODE_UT_NOT_SUPPORTED asynchronously so Telephony
-+    // can fall back to CS instead of receiving INVALID_RESULT (-1) / "Ut interface not available".
++    // Return valid request ids and report CODE_LOCAL_CALL_CS_RETRY_REQUIRED asynchronously for
++    // every supplementary service handled by ImsPhone.sendResponseOrRetryOnCsfbSs(), so Telephony
++    // retries on CS (mDefaultPhone) instead of showing "Network or SIM card error".
++    // COLR/COLP/updateCLIP have no CSFB branch in AOSP ImsPhone and stay on CODE_UT_NOT_SUPPORTED.
 +    override fun queryCallForward(condition: Int, number: String?): Int =
-+        unsupportedQuery("queryCallForward")
++        csfbQuery("queryCallForward")
 +
 +    override fun updateCallForward(action: Int, condition: Int, number: String?, serviceClass: Int, timeSeconds: Int): Int =
-+        unsupportedUpdate("updateCallForward")
++        csfbUpdate("updateCallForward")
 +
 +    override fun queryCallBarring(cbType: Int): Int =
-+        unsupportedQuery("queryCallBarring")
++        csfbQuery("queryCallBarring")
 +
 +    override fun queryCallBarringForServiceClass(cbType: Int, serviceClass: Int): Int =
-+        unsupportedQuery("queryCallBarringForServiceClass")
++        csfbQuery("queryCallBarringForServiceClass")
 +
 +    override fun updateCallBarring(cbType: Int, action: Int, barrList: Array<out String>?): Int =
-+        unsupportedUpdate("updateCallBarring")
++        csfbUpdate("updateCallBarring")
 +
 +    override fun updateCallBarringForServiceClass(cbType: Int, action: Int, barrList: Array<out String>?, serviceClass: Int): Int =
-+        unsupportedUpdate("updateCallBarringForServiceClass")
++        csfbUpdate("updateCallBarringForServiceClass")
 +
 +    override fun updateCallBarringWithPassword(cbType: Int, action: Int, barrList: Array<out String>?, serviceClass: Int, password: String?): Int =
-+        unsupportedUpdate("updateCallBarringWithPassword")
++        csfbUpdate("updateCallBarringWithPassword")
 +
-+    override fun queryCLIR(): Int = unsupportedQuery("queryCLIR")
-+    override fun queryCLIP(): Int = unsupportedQuery("queryCLIP")
++    override fun queryCLIR(): Int = csfbQuery("queryCLIR")
++    override fun queryCLIP(): Int = csfbQuery("queryCLIP")
 +    override fun queryCOLR(): Int = unsupportedQuery("queryCOLR")
 +    override fun queryCOLP(): Int = unsupportedQuery("queryCOLP")
-+    override fun queryClir(): Int = unsupportedQuery("queryClir")
-+    override fun queryClip(): Int = unsupportedQuery("queryClip")
++    override fun queryClir(): Int = csfbQuery("queryClir")
++    override fun queryClip(): Int = csfbQuery("queryClip")
 +    override fun queryColr(): Int = unsupportedQuery("queryColr")
 +    override fun queryColp(): Int = unsupportedQuery("queryColp")
 +
-+    override fun updateCLIR(clirMode: Int): Int = unsupportedUpdate("updateCLIR")
++    override fun updateCLIR(clirMode: Int): Int = csfbUpdate("updateCLIR")
 +    override fun updateCLIP(enable: Boolean): Int = unsupportedUpdate("updateCLIP")
 +    override fun updateCOLR(presentation: Int): Int = unsupportedUpdate("updateCOLR")
 +    override fun updateCOLP(enable: Boolean): Int = unsupportedUpdate("updateCOLP")
-+    override fun updateClir(clirMode: Int): Int = unsupportedUpdate("updateClir")
++    override fun updateClir(clirMode: Int): Int = csfbUpdate("updateClir")
 +    override fun updateClip(enable: Boolean): Int = unsupportedUpdate("updateClip")
 +    override fun updateColr(presentation: Int): Int = unsupportedUpdate("updateColr")
 +    override fun updateColp(enable: Boolean): Int = unsupportedUpdate("updateColp")
++
++    private fun csfbQuery(what: String): Int {
++        val id = nextId.getAndIncrement()
++        executor.execute {
++            safely(what) {
++                Rlog.d(TAG, "$what: CS retry (CODE_LOCAL_CALL_CS_RETRY_REQUIRED)")
++                listener?.onUtConfigurationQueryFailed(id, csRetry(what))
++            }
++        }
++        return id
++    }
++
++    private fun csfbUpdate(what: String): Int {
++        val id = nextId.getAndIncrement()
++        executor.execute {
++            safely(what) {
++                Rlog.d(TAG, "$what: CS retry (CODE_LOCAL_CALL_CS_RETRY_REQUIRED)")
++                listener?.onUtConfigurationUpdateFailed(id, csRetry(what))
++            }
++        }
++        return id
++    }
 +
 +    private fun unsupportedQuery(what: String): Int {
 +        val id = nextId.getAndIncrement()
 +        executor.execute {
 +            safely(what) {
-+                Rlog.d(TAG, "$what: falling back (CODE_UT_NOT_SUPPORTED)")
++                Rlog.d(TAG, "$what: not supported (CODE_UT_NOT_SUPPORTED)")
 +                listener?.onUtConfigurationQueryFailed(id, notSupported(what))
 +            }
 +        }
@@ -192,7 +219,7 @@ index 0000000..557ad36
 +        val id = nextId.getAndIncrement()
 +        executor.execute {
 +            safely(what) {
-+                Rlog.d(TAG, "$what: falling back (CODE_UT_NOT_SUPPORTED)")
++                Rlog.d(TAG, "$what: not supported (CODE_UT_NOT_SUPPORTED)")
 +                listener?.onUtConfigurationUpdateFailed(id, notSupported(what))
 +            }
 +        }
@@ -229,15 +256,18 @@ index 0000000..557ad36
 +        return id
 +    }
 +
++    private fun csRetry(msg: String): ImsReasonInfo =
++        ImsReasonInfo(ImsReasonInfo.CODE_LOCAL_CALL_CS_RETRY_REQUIRED, 0, msg)
++
 +    private fun notSupported(msg: String): ImsReasonInfo =
 +        ImsReasonInfo(ImsReasonInfo.CODE_UT_NOT_SUPPORTED, 0, msg)
 +
-+    // Always report CODE_UT_NOT_SUPPORTED on XCAP errors/unreachable so Android can fall back
-+    // cleanly to CS (GSM *#43# / *43# / #43#) instead of leaving the UI stuck with a network error.
++    // Report CODE_LOCAL_CALL_CS_RETRY_REQUIRED (146) on XCAP errors/unreachable so AOSP ImsPhone
++    // actually retries Call Waiting over CS (mDefaultPhone / GSM *#43# / *43# / #43#).
 +    private fun failure(t: Throwable): ImsReasonInfo = when (t) {
-+        is XcapException -> ImsReasonInfo(ImsReasonInfo.CODE_UT_NOT_SUPPORTED, 0, "XCAP HTTP ${t.code}")
-+        is IOException -> ImsReasonInfo(ImsReasonInfo.CODE_UT_NOT_SUPPORTED, 0, t.javaClass.simpleName)
-+        else -> ImsReasonInfo(ImsReasonInfo.CODE_UT_NOT_SUPPORTED, 0, "UT failed")
++        is XcapException -> ImsReasonInfo(ImsReasonInfo.CODE_LOCAL_CALL_CS_RETRY_REQUIRED, 0, "XCAP HTTP ${t.code}")
++        is IOException -> ImsReasonInfo(ImsReasonInfo.CODE_LOCAL_CALL_CS_RETRY_REQUIRED, 0, t.javaClass.simpleName)
++        else -> ImsReasonInfo(ImsReasonInfo.CODE_LOCAL_CALL_CS_RETRY_REQUIRED, 0, "UT failed")
 +    }
 +
 +    private fun safely(what: String, block: () -> Unit) {
