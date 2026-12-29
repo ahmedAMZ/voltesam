@@ -1,15 +1,23 @@
 # سجل التغييرات / Changelog
 
 
+## v3.0.0 (تجريبي) — إصدار رئيسي
+- رفع رقم إصدار التطبيق والموديول إلى 3.0.0 وتحديث versionCode إلى 46.
+- يتضمن إصلاح Call Waiting ودعم multipart/mixed ويفصل إعدادات UT كما في الإصدار السابق.
+
+**English**
+- Major version bump to 3.0.0 (versionCode 46). Includes the existing multipart/mixed call-waiting fix and separated UT configuration.
+
 ## v2.1.4 (تجريبي)
 - فصل إعدادات UT عن إعدادات VoLTE العامة داخل Keeper لتوضيح مسؤولية كل جزء، مع الإبقاء على القيمتين اللتين ثبت احتياجهما على PixelOS 16 GSI: `carrier_supports_ss_over_ut_bool=true` و`carrier_ut_provisioning_required_bool=false`.
 - توضيح أن CarrierConfig يعلن دعم UT ويسمح للـ Framework باستخدامه، لكنه لا ينفذ XCAP؛ تنفيذ `ImsUt` وطلبات XCAP ما زال من Floss IMS (`PhhUt`).
-- لم يتم حذف أو تغيير باتشات XCAP/GBA أو باتشات المكالمات.
+- إصلاح استقبال المكالمة المنتظرة عندما يصل SIP INVITE بنوع `multipart/mixed`: استخراج جزء `application/sdp` وتمريره لمحلل SDP.
+- الحفاظ على إصلاحات Call Waiting وHold/Resume السابقة، وإضافة فحوصات بناء للتأكد من تضمين دعم multipart.
 
 **English**
-- Separated UT carrier policy from the general VoLTE config in Keeper while retaining the two flags verified as necessary on PixelOS 16 GSI.
-- Documented the boundary: CarrierConfig exposes/enables the framework UT path; Floss IMS (`PhhUt`) still provides the `ImsUt`/XCAP implementation.
-- No XCAP/GBA or call-handling patches were removed or changed.
+- Kept UT carrier policy separated from general VoLTE settings.
+- Fixed waiting-call INVITEs using `multipart/mixed` by extracting the `application/sdp` MIME part before SDP negotiation.
+- Preserved existing call-waiting and Hold/Resume patches and added build-time checks for multipart support.
 
 ## v2.1.3 (تجريبي)
 - تفعيل Ut في إعدادات الشبكة: `carrier_supports_ss_over_ut_bool`.
