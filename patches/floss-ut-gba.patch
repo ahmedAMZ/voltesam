@@ -286,10 +286,19 @@ index 0000000..2e86aae
 +    }
 +}
 diff --git a/app/src/main/java/me/phh/sip/SipHandler.kt b/app/src/main/java/me/phh/sip/SipHandler.kt
-index 941d55b..8b88bdb 100644
+index 941d55b..ae9f1a2 100644
 --- a/app/src/main/java/me/phh/sip/SipHandler.kt
 +++ b/app/src/main/java/me/phh/sip/SipHandler.kt
-@@ -750,6 +750,9 @@ class SipHandler(val ctxt: Context, val slotId: Int) {
+@@ -738,6 +738,8 @@ class SipHandler(val ctxt: Context, val slotId: Int) {
+             val link = connectivityManager.getLinkProperties(network)
+             Rlog.d(TAG, "XCAP over ${if (xcapNet != null) "the XCAP APN" else "the IMS network (fallback)"}" +
+                 ", iface ${link?.interfaceName}, ${link?.dnsServers?.size ?: 0} DNS servers")
++            Rlog.d(TAG, "XCAP link addresses ${link?.linkAddresses?.map { it.address.hostAddress }}, " +
++                "DNS ${link?.dnsServers?.map { it.hostAddress }}")
+             return block(network)
+         } finally {
+             if (requested) runCatching { connectivityManager.unregisterNetworkCallback(cb) }
+@@ -750,6 +752,9 @@ class SipHandler(val ctxt: Context, val slotId: Int) {
      // IMS home realm (ims.mnc<MNC>.mcc<MCC>.3gppnetwork.org), used to derive the XCAP host
      fun xcapRealm(): String = realm
  

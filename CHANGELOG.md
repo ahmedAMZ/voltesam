@@ -1,5 +1,11 @@
 # سجل التغييرات / Changelog
 
+## v2.1.1 (تجريبي)
+- إرجاع APN الـ `hos` لـ IPV4V6 لأن الشبكة بترفض IPv6 بس، وتسجيل عناوين وDNS شبكة XCAP.
+
+**English**
+- The `hos` APN is IPV4V6 again (the network refuses IPv6 only), and the XCAP link's addresses and DNS are logged.
+
 ## v2.1.0 (تجريبي)
 - إعدادات المكالمات (Ut): الاتصال بسيرفر XCAP بـ HTTP زي روم سامسونج، ومصادقة GBA من خلال الشريحة، وAPN الـ `hos` على IPv6.
 
