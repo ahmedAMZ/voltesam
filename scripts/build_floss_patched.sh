@@ -117,6 +117,12 @@ if [ -f "$ROOT/patches/floss-call-waiting.patch" ] \
   EXPECTED_VERSION="1.0-vk14"
 fi
 
+# XCAP like the stock firmware: plain HTTP, 3gpp-gba User-Agent and GBA_ME authentication (builds on ut-xcap)
+if [ -f "$ROOT/patches/floss-ut-xcap.patch" ] && [ -f "$ROOT/patches/floss-ut-gba.patch" ]; then
+  log "applying floss-ut-gba.patch"
+  git apply "$ROOT/patches/floss-ut-gba.patch" >&2
+fi
+
 # Smoother call audio: jitter buffer, bigger AudioTrack buffer, audio thread priority
 if [ -f "$AMRWB" ]; then
   log "applying audio jitter buffer"
@@ -190,6 +196,9 @@ if [ -f "$AMRWB" ] && ! grep -qa "me/phh/sip/AmrNb" "$W/all.dex"; then
 fi
 if [ -f "$AMRWB" ] && ! grep -qa "me/phh/log/Rlog" "$W/all.dex"; then
   log "log privacy patch not present in the built dex"; exit 1
+fi
+if [ -f "$ROOT/patches/floss-ut-gba.patch" ] && ! grep -qa "me/phh/sip/GbaCrypto" "$W/all.dex"; then
+  log "UT GBA patch not present in the built dex"; exit 1
 fi
 if grep -qa "No response to INVITE" "$W/all.dex"; then
   log "old INVITE timeout patch unexpectedly present in the built dex"; exit 1

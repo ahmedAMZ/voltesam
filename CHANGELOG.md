@@ -1,5 +1,11 @@
 # سجل التغييرات / Changelog
 
+## v2.1.0 (تجريبي)
+- إعدادات المكالمات (Ut): الاتصال بسيرفر XCAP بـ HTTP زي روم سامسونج، ومصادقة GBA من خلال الشريحة، وAPN الـ `hos` على IPv6.
+
+**English**
+- Call settings (Ut): XCAP over plain HTTP like the stock firmware, GBA_ME authentication with the SIM, and the `hos` APN on IPv6.
+
 ## v2.0.9 (تجريبي)
 
 - إصلاح XCAP: طلب شبكة XCAP كان بيتلغي قبل ما الاتصال يستخدمها فالنظام يقفل الـ APN. دلوقتي الطلب بيفضل شغال لحد ما GET/PUT يخلص، واللوج بيوضح الشبكة المستخدمة.

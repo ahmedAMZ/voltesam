@@ -66,11 +66,17 @@ ensure_xcap_apn() {
   case " $SIMS " in *" 60202 "*) ;; *) return 0 ;; esac
   have=$(content query --uri content://telephony/carriers --projection _id \
          --where "numeric='60202' AND type LIKE '%xcap%'" 2>&1)
-  case "$have" in *Row:*) log "xcap APN for 60202 already present"; return 0 ;; esac
+  case "$have" in
+    *Row:*)
+      # The stock firmware opens this APN over IPv6 only
+      content update --uri content://telephony/carriers --bind protocol:s:IPV6 --bind roaming_protocol:s:IPV6 \
+        --where "numeric='60202' AND apn='hos'" >/dev/null 2>&1
+      log "xcap APN for 60202 already present"; return 0 ;;
+  esac
   out=$(content insert --uri content://telephony/carriers \
     --bind name:s:hos --bind numeric:s:60202 --bind mcc:s:602 --bind mnc:s:02 \
     --bind apn:s:hos --bind type:s:xcap --bind protocol:s:IPV6 \
-    --bind roaming_protocol:s:IP --bind carrier_enabled:i:1 --bind user_visible:i:0 2>&1)
+    --bind roaming_protocol:s:IPV6 --bind carrier_enabled:i:1 --bind user_visible:i:0 2>&1)
   log "xcap APN (hos) for 60202 added: ${out:-ok}"
 }
 

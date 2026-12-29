@@ -1,0 +1,301 @@
+diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
+index 20dfe20..cd87507 100644
+--- a/app/src/main/AndroidManifest.xml
++++ b/app/src/main/AndroidManifest.xml
+@@ -20,6 +20,7 @@
+     <uses-permission android:name="android.permission.CALL_AUDIO_INTERCEPTION" />
+ 
+     <application
++        android:usesCleartextTraffic="true"
+         android:allowBackup="true"
+         android:icon="@mipmap/ic_launcher"
+         android:label="@string/app_name"
+diff --git a/app/src/main/java/me/phh/ims/PhhUt.kt b/app/src/main/java/me/phh/ims/PhhUt.kt
+index 85f8ba7..24850ff 100644
+--- a/app/src/main/java/me/phh/ims/PhhUt.kt
++++ b/app/src/main/java/me/phh/ims/PhhUt.kt
+@@ -31,7 +31,7 @@ class PhhUt(private val sipProvider: () -> SipHandler?) : ImsUtImplBase() {
+     private val executor = Executors.newSingleThreadExecutor()
+ 
+     private class XcapException(val code: Int) : IOException("XCAP HTTP $code")
+-    private class Ctx(val network: Network, val xui: String, val roots: List<String>)
++    private class Ctx(val network: Network, val xui: String, val roots: List<String>, val gba: me.phh.sip.Gba)
+ 
+     override fun setListener(l: ImsUtListener?) {
+         listener = l
+@@ -213,6 +213,7 @@ class PhhUt(private val sipProvider: () -> SipHandler?) : ImsUtImplBase() {
+         if (realm.isNotEmpty()) {
+             val pubRealm = if (realm.contains(".pub.3gppnetwork.org")) realm
+                 else realm.replace("3gppnetwork.org", "pub.3gppnetwork.org")
++            roots += "http://xcap.$pubRealm"
+             roots += "https://xcap.$pubRealm"
+             roots += "https://xcap.$realm"
+         }
+@@ -223,7 +224,7 @@ class PhhUt(private val sipProvider: () -> SipHandler?) : ImsUtImplBase() {
+         val sip = sipProvider() ?: throw IOException("SIM not ready")
+         val xui = sip.userIdentity()
+         if (xui.isEmpty()) throw IOException("Subscriber identity not known")
+-        return sip.withXcapNetwork { network -> op(Ctx(network, xui, xcapRoots(sip.xcapRealm()))) }
++        return sip.withXcapNetwork { network -> op(Ctx(network, xui, xcapRoots(sip.xcapRealm()), sip.gba)) }
+     }
+ 
+     private fun <T> withRoots(ctx: Ctx, op: (String) -> T): T {
+@@ -247,34 +248,54 @@ class PhhUt(private val sipProvider: () -> SipHandler?) : ImsUtImplBase() {
+         "?"
+     }
+ 
++    private class Answer(val code: Int, val authenticate: String?, val body: String)
++
+     // Never log the subscriber identity/number: only host, selector, HTTP code and auth scheme
+-    private fun request(ctx: Ctx, root: String, method: String, selector: String, body: String?): String {
+-        val url = URL("$root/simservs.ngn.etsi.org/users/${ctx.xui}/simservs.xml$selector")
++    private fun send(ctx: Ctx, url: URL, method: String, body: ByteArray?, authorization: String?): Answer {
+         val conn = ctx.network.openConnection(url) as HttpURLConnection
+         try {
+             conn.requestMethod = method
+             conn.connectTimeout = 8_000
+             conn.readTimeout = 8_000
++            conn.setRequestProperty("User-Agent", me.phh.sip.Gba.USER_AGENT)
+             conn.setRequestProperty("X-3GPP-Intended-Identity", "\"${ctx.xui}\"")
+             conn.setRequestProperty("Accept-Encoding", "identity")
++            if (authorization != null) conn.setRequestProperty("Authorization", authorization)
+             if (body != null) {
+-                val bytes = body.toByteArray(Charsets.UTF_8)
+                 conn.doOutput = true
+                 conn.setRequestProperty("Content-Type", "application/xcap-el+xml")
+-                conn.setFixedLengthStreamingMode(bytes.size)
+-                conn.outputStream.use { it.write(bytes) }
++                conn.setFixedLengthStreamingMode(body.size)
++                conn.outputStream.use { it.write(body) }
+             }
+             val code = conn.responseCode
+-            val authScheme = conn.getHeaderField("WWW-Authenticate")?.substringBefore(' ')?.take(32)
+-            Rlog.d(TAG, "XCAP $method ${hostOf(root)}${selector.take(60)} -> $code" +
+-                (if (authScheme != null) " auth=$authScheme" else ""))
+-            if (code !in 200..299) throw XcapException(code)
+-            return conn.inputStream.bufferedReader().use { it.readText() }
++            val text = if (code in 200..299) conn.inputStream.bufferedReader().use { it.readText() } else ""
++            return Answer(code, conn.getHeaderField("WWW-Authenticate"), text)
+         } finally {
+             conn.disconnect()
+         }
+     }
+ 
++    private fun request(ctx: Ctx, root: String, method: String, selector: String, body: String?): String {
++        val url = URL("$root/simservs.ngn.etsi.org/users/${ctx.xui}/simservs.xml$selector")
++        val bytes = body?.toByteArray(Charsets.UTF_8)
++        fun log(a: Answer) = Rlog.d(TAG, "XCAP $method ${url.protocol}://${url.host}${selector.take(60)} -> ${a.code}" +
++            (a.authenticate?.let { " auth=${it.substringBefore(' ').take(32)}" +
++                (if (it.contains("3GPP-bootstrapping")) " (GBA)" else "") } ?: ""))
++        var answer = send(ctx, url, method, bytes, null)
++        log(answer)
++        // Once with the keys at hand, once more with new ones
++        for (fresh in listOf(false, true)) {
++            val challenge = answer.authenticate
++            if (answer.code != 401 || challenge == null) break
++            val authorization = ctx.gba.authorization(ctx.network, challenge, url.host, method, url.file,
++                bytes ?: ByteArray(0), fresh) ?: break
++            answer = send(ctx, url, method, bytes, authorization)
++            log(answer)
++        }
++        if (answer.code !in 200..299) throw XcapException(answer.code)
++        return answer.body
++    }
++
+     private fun fetchCallWaitingActive(): Boolean {
+         val xml = withContext { ctx -> withRoots(ctx) { root -> request(ctx, root, "GET", "", null) } }
+         val doc = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
+diff --git a/app/src/main/java/me/phh/sip/Gba.kt b/app/src/main/java/me/phh/sip/Gba.kt
+new file mode 100644
+index 0000000..1b8684d
+--- /dev/null
++++ b/app/src/main/java/me/phh/sip/Gba.kt
+@@ -0,0 +1,115 @@
++//SPDX-License-Identifier: GPL-2.0
++package me.phh.sip
++
++import android.net.Network
++import android.telephony.TelephonyManager
++import android.util.Base64
++import me.phh.log.Rlog
++import java.io.IOException
++import java.net.HttpURLConnection
++import java.net.URL
++import java.security.SecureRandom
++
++/**
++ * GBA_ME done in the app (no GbaService on a GSI): bootstrap with the BSF using the SIM's AKA,
++ * then answer the XCAP server's Digest challenge with B-TID and the derived Ks_NAF.
++ */
++class Gba(private val tm: TelephonyManager, private val impi: String, private val realm: String) {
++    private class Bootstrap(val btid: String, val ks: ByteArray, val rand: ByteArray, val time: Long)
++    private var session: Bootstrap? = null
++
++    private fun cnonce() = ByteArray(16).also { SecureRandom().nextBytes(it) }
++        .joinToString("") { "%02x".format(it) }
++
++    private fun bsfHost(): String {
++        val override = runCatching {
++            Class.forName("android.os.SystemProperties").getMethod("get", String::class.java)
++                .invoke(null, "persist.voltekeeper.bsf_host") as String
++        }.getOrDefault("")
++        return override.trim().ifEmpty { "bsf." + realm.replace("3gppnetwork.org", "pub.3gppnetwork.org") }
++    }
++
++    /** Authorization for one request to the NAF, or null when the challenge does not ask for GBA */
++    @Synchronized
++    fun authorization(network: Network, wwwAuthenticate: String, nafHost: String, method: String,
++                      uri: String, body: ByteArray, fresh: Boolean): String? {
++        val c = GbaCrypto.challenge(wwwAuthenticate)
++        val nafRealm = c["realm"].orEmpty().split(";")
++            .firstOrNull { it.startsWith("3GPP-bootstrapping@", ignoreCase = true) } ?: return null
++        val old = session
++        val s = if (fresh || old == null || System.currentTimeMillis() - old.time > 10 * 60_000L)
++            bootstrap(network).also { session = it } else old
++        val naf = nafRealm.substringAfter('@').ifEmpty { nafHost }
++        val password = Base64.encode(GbaCrypto.ksNaf(s.ks, s.rand, impi, naf), Base64.NO_WRAP)
++        return GbaCrypto.authorization(c + ("realm" to nafRealm), s.btid, password, method, uri, body, cnonce())
++    }
++
++    private class Reply(val code: Int, val authenticate: String?, val body: String)
++
++    private fun get(network: Network, url: URL, authorization: String): Reply {
++        val conn = network.openConnection(url) as HttpURLConnection
++        try {
++            conn.connectTimeout = 8_000
++            conn.readTimeout = 8_000
++            conn.setRequestProperty("User-Agent", USER_AGENT)
++            conn.setRequestProperty("Authorization", authorization)
++            val code = conn.responseCode
++            val body = if (code in 200..299) conn.inputStream.bufferedReader().use { it.readText() } else ""
++            Rlog.d(TAG, "BSF GET -> $code")
++            return Reply(code, conn.getHeaderField("WWW-Authenticate"), body)
++        } finally {
++            conn.disconnect()
++        }
++    }
++
++    private fun bootstrap(network: Network): Bootstrap {
++        val url = URL("http://${bsfHost()}/")
++        var reply = get(network, url,
++            "Digest username=\"$impi\", realm=\"$realm\", nonce=\"\", uri=\"/\", response=\"\"")
++        // Two rounds: the second one only after a resynchronisation of the SIM's sequence number
++        repeat(2) {
++            val c = GbaCrypto.challenge(reply.authenticate.takeIf { reply.code == 401 }
++                ?: throw IOException("BSF answered ${reply.code} without a challenge"))
++            val nonce = Base64.decode(c["nonce"].orEmpty(), Base64.DEFAULT)
++            if (nonce.size < 32) throw IOException("BSF nonce too short")
++            val rand = nonce.copyOfRange(0, 16)
++            val data = byteArrayOf(16) + rand + byteArrayOf(16) + nonce.copyOfRange(16, 32)
++            val answer = Base64.decode(tm.getIccAuthentication(TelephonyManager.APPTYPE_USIM,
++                TelephonyManager.AUTHTYPE_EAP_AKA, Base64.encodeToString(data, Base64.NO_WRAP))
++                ?: throw IOException("SIM refused the AKA challenge"), Base64.DEFAULT)
++            var at = 1
++            fun field(): ByteArray {
++                val n = answer[at].toInt() and 0xff
++                val out = answer.copyOfRange(at + 1, at + 1 + n)
++                at += 1 + n
++                return out
++            }
++            when (answer.firstOrNull()?.toInt()?.and(0xff)) {
++                0xdb -> {
++                    val res = field()
++                    val ks = field() + field()
++                    val ok = get(network, url, GbaCrypto.authorization(c, impi, res, "GET", "/",
++                        ByteArray(0), cnonce()))
++                    if (ok.code != 200) throw IOException("BSF rejected the SIM, HTTP ${ok.code}")
++                    val btid = Regex("<(?:\\w+:)?btid>\\s*([^<\\s]+)").find(ok.body)?.groupValues?.get(1)
++                        ?: throw IOException("No B-TID in the BSF answer")
++                    Rlog.d(TAG, "GBA bootstrap done")
++                    return Bootstrap(btid, ks, rand, System.currentTimeMillis())
++                }
++                0xdc -> {
++                    Rlog.d(TAG, "SIM asks for resynchronisation")
++                    val auts = Base64.encodeToString(field(), Base64.NO_WRAP)
++                    reply = get(network, url, GbaCrypto.authorization(c, impi, ByteArray(0), "GET", "/",
++                        ByteArray(0), cnonce(), ", auts=\"$auts\""))
++                }
++                else -> throw IOException("Unexpected AKA answer from the SIM")
++            }
++        }
++        throw IOException("GBA bootstrap failed")
++    }
++
++    companion object {
++        private const val TAG = "PhhUt GBA"
++        const val USER_AGENT = "VoLTEKeeper 3gpp-gba"
++    }
++}
+diff --git a/app/src/main/java/me/phh/sip/GbaCrypto.kt b/app/src/main/java/me/phh/sip/GbaCrypto.kt
+new file mode 100644
+index 0000000..2e86aae
+--- /dev/null
++++ b/app/src/main/java/me/phh/sip/GbaCrypto.kt
+@@ -0,0 +1,53 @@
++//SPDX-License-Identifier: GPL-2.0
++package me.phh.sip
++
++import java.security.MessageDigest
++import javax.crypto.Mac
++import javax.crypto.spec.SecretKeySpec
++
++/** The arithmetic of GBA_ME (3GPP TS 33.220) and HTTP Digest (RFC 2617 / 3310), no Android in here */
++object GbaCrypto {
++    /** Ua security protocol identifier for HTTP Digest without TLS (TS 33.220 annex H) */
++    val UA_HTTP_DIGEST = byteArrayOf(1, 0, 0, 0, 2)
++
++    /** Ks_NAF = HMAC-SHA-256(CK || IK, 0x01 || "gba-me" || RAND || IMPI || NAF_Id), each with its length */
++    fun ksNaf(ks: ByteArray, rand: ByteArray, impi: String, nafHost: String,
++              ua: ByteArray = UA_HTTP_DIGEST): ByteArray {
++        var s = byteArrayOf(1)
++        for (p in listOf("gba-me".toByteArray(), rand, impi.toByteArray(), nafHost.toByteArray() + ua))
++            s += p + byteArrayOf((p.size shr 8).toByte(), p.size.toByte())
++        return Mac.getInstance("HmacSHA256").run {
++            init(SecretKeySpec(ks, "HmacSHA256"))
++            doFinal(s)
++        }
++    }
++
++    fun md5(data: ByteArray): String =
++        MessageDigest.getInstance("MD5").digest(data).joinToString("") { "%02x".format(it) }
++
++    /** Parameters of a "Digest a=1, b=\"x,y\"" header */
++    fun challenge(header: String): Map<String, String> =
++        Regex("""([A-Za-z-]+)=("([^"]*)"|[^,\s]*)""").findAll(header).associate {
++            it.groupValues[1].lowercase() to (it.groups[3]?.value ?: it.groupValues[2])
++        }
++
++    /** The Authorization header that answers a challenge; password is RES towards the BSF */
++    fun authorization(c: Map<String, String>, user: String, password: ByteArray, method: String,
++                      uri: String, body: ByteArray, cnonce: String, extra: String = ""): String {
++        val realm = c["realm"].orEmpty()
++        val nonce = c["nonce"].orEmpty()
++        val offered = c["qop"].orEmpty().split(",").map { it.trim() }
++        val qop = listOf("auth-int", "auth").firstOrNull { it in offered }
++        val algorithm = c["algorithm"] ?: "MD5"
++        val ha1 = md5("$user:$realm:".toByteArray() + password)
++        val a2 = if (qop == "auth-int") "$method:$uri:${md5(body)}" else "$method:$uri"
++        val ha2 = md5(a2.toByteArray())
++        val nc = "00000001"
++        val response = md5((if (qop == null) "$ha1:$nonce:$ha2"
++            else "$ha1:$nonce:$nc:$cnonce:$qop:$ha2").toByteArray())
++        return "Digest username=\"$user\", realm=\"$realm\", nonce=\"$nonce\", uri=\"$uri\", " +
++            "response=\"$response\", algorithm=$algorithm" +
++            (if (qop != null) ", qop=$qop, nc=$nc, cnonce=\"$cnonce\"" else "") +
++            (c["opaque"]?.let { ", opaque=\"$it\"" } ?: "") + extra
++    }
++}
+diff --git a/app/src/main/java/me/phh/sip/SipHandler.kt b/app/src/main/java/me/phh/sip/SipHandler.kt
+index 941d55b..8b88bdb 100644
+--- a/app/src/main/java/me/phh/sip/SipHandler.kt
++++ b/app/src/main/java/me/phh/sip/SipHandler.kt
+@@ -750,6 +750,9 @@ class SipHandler(val ctxt: Context, val slotId: Int) {
+     // IMS home realm (ims.mnc<MNC>.mcc<MCC>.3gppnetwork.org), used to derive the XCAP host
+     fun xcapRealm(): String = realm
+ 
++    // Authentication towards the XCAP server
++    val gba by lazy { Gba(telephonyManager, user, realm) }
++
+     fun getVolteNetwork() {
+         // TODO add something similar for VoWifi ipsec tunnel?
+         Rlog.d(TAG, "Requesting IMS network")
