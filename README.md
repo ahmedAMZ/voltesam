@@ -28,6 +28,19 @@
 | أزرار الأرقام أثناء المكالمة (DTMF) | ✅ شغالة |
 | مكالمات Wi-Fi (VoWiFi) | ✅ تعمل بكفاءة بدون تقطيع |
 | علامة الواي فاي في المكالمات | ✅ تظهر أثناء المكالمة |
+| دمج مكالمتين عبر IMS | 🧪 تجريبي؛ يعتمد على دعم سيرفر المؤتمر لدى المشغل |
+
+## دمج المكالمات (تجريبي)
+
+الإصدار ده يفعّل إعلان دعم IMS Conference للـ Android Framework، ويضمّن في Floss IMS تنفيذ دمج مكالمتين عبر 3GPP conference factory وSIP REFER. الميزة مخصصة لمكالمتين صوتيتين قائمتين فقط.
+
+**مهم:** ده مش مجرد إظهار زر Merge. نجاح الدمج يتطلب أن شبكة المشغل توفّر `conf-factory.ims.mnc<MNC>.mcc<MCC>.3gppnetwork.org` وتقبل طلبات REFER للمشاركين. دعم Vodafone Egypt لهذا المسار غير متحقق منه حتى الآن؛ لو السيرفر غير متاح أو رفض الطلب، الدمج هيفشل وتفضل المكالمات منفصلة. إدارة المشاركين وإضافة/إزالة أطراف بعد الدمج وConference Event Package مش مدعومة في هذا الإصدار. اختبر بمكالمات عادية غير طارئة فقط.
+
+**اختبار الدمج بعد تثبيت إصدار مبني:** أنشئ مكالمتين صوتيتين قائمتين (الأولى على الانتظار والثانية نشطة)، واضغط Merge. راقب:
+```sh
+logcat -b main -b radio -v time | grep -iE 'Merge needs|conf-factory|REFER answered|Merge: conference'
+```
+النجاح المتوقع في سجل Floss هو `Merge: conference true, 2 of 2 calls moved`. أي نتيجة أقل من 2/2 تعني أن الشبكة لم تنقل الطرفين إلى المؤتمر.
 
 ## المكوّنات
 - **Floss IMS** (`com.langsdorff.flossims`): محرك IMS/SIP، بيتبني من السورس مع الباتشات اللي في `patches/`.
@@ -110,6 +123,19 @@ This release separates the two flags in Keeper's code; it does not add a standal
 | Keypad tones during a call (DTMF) | ✅ Working |
 | Wi-Fi Calling (VoWiFi) | ✅ Works well, with no choppy audio |
 | Wi-Fi mark during calls | ✅ Shown |
+| IMS two-call conference merge | 🧪 Experimental; requires carrier conference-factory support |
+
+### Experimental conference merging
+
+This release advertises IMS conference support to Android and includes a Floss IMS implementation that attempts a 3GPP conference-factory call followed by SIP REFER for the two established audio calls.
+
+**Important:** this is not just a UI toggle. The carrier must expose and accept the `conf-factory.ims.mnc<MNC>.mcc<MCC>.3gppnetwork.org` conference factory and REFER requests. Vodafone Egypt support for this exact path has not yet been verified. If the factory is unavailable or rejects REFER, merge fails and the calls remain separate. Conference participant management and conference event-package parsing are not implemented. Test with ordinary non-emergency calls only.
+
+**Testing after installing a built release:** establish two audio calls (one held, one active), tap Merge, and monitor:
+```sh
+logcat -b main -b radio -v time | grep -iE 'Merge needs|conf-factory|REFER answered|Merge: conference'
+```
+A successful Floss log should report `Merge: conference true, 2 of 2 calls moved`. Anything below 2/2 means the network did not move both participants into the conference.
 
 ### Components
 - **Floss IMS** (`com.langsdorff.flossims`): the IMS/SIP engine, built from source with the patches in `patches/`.
@@ -147,3 +173,7 @@ Remove the module in your root manager and reboot.
 Floss IMS comes from [phhusson/ims](https://github.com/phhusson/ims) and the [clangsdorff/ims](https://github.com/clangsdorff/ims) fork, under **GPL-2.0** (see `LICENSE-FLOSS-IMS`). All changes are in `patches/`.
 
 **Use at your own risk.** Do not rely on it for emergency calls without testing.
+
+## USSD عبر IMS (تجريبي - غير مكتمل)
+
+الإصدار 3.1.1 يضيف تفضيل CarrierConfig `carrier_ussd_method_int=1` (IMS preferred وليس IMS-only)، ويضيف سورس RRO تجريبي لتغيير `config_allow_ussd_over_ims` إلى true. لكن الـ RRO غير مبني أو مثبت، كما أن سورس Floss الحالي لا يحتوي تنفيذ USSD/USSI signaling متحققًا منه. لذلك **الميزة ليست جاهزة للاستخدام بعد**، ولن يمنع هذا الإصدار وحده هبوط المكالمة إلى CS عند إرسال USSD. لا تفعّل الـ overlay قبل إضافة تنفيذ USSI داخل IMS والتحقق من دعم المودم والشبكة.

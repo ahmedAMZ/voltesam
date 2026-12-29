@@ -9,6 +9,7 @@
 """
 import glob
 import sys
+from pathlib import Path
 import xml.etree.ElementTree as ET
 
 A = "{http://schemas.android.com/apk/res/android}"
@@ -55,9 +56,23 @@ for cat in man.iter("category"):
     if cat.get(A + "name") == "android.intent.category.LAUNCHER":
         errors.append("a LAUNCHER activity exists: the app would show in the app drawer")
 
+# Keep conference UI advertisement aligned with the actual experimental Floss implementation.
+keeper = Path("app/src/main/java/com/ahmad/voltekeeper/Keeper.kt").read_text()
+for key in ("support_ims_conference_call_bool", "support_conference_call_bool"):
+    if key not in keeper:
+        errors.append("IMS conference CarrierConfig key missing: " + key)
+for key in ("support_manage_ims_conference_call_bool", "support_ims_conference_event_package_bool",
+            "support_add_conference_participants_bool"):
+    if key not in keeper:
+        errors.append("unsupported conference management flag is not explicitly disabled: " + key)
+conference_patch = Path("patches/floss-conference.patch").read_text()
+for marker in ("conf-factory.ims", "SipMethod.REFER", "Merge needs two established calls"):
+    if marker not in conference_patch:
+        errors.append("Floss conference implementation marker missing: " + marker)
+
 if errors:
     print("CHECK FAILED")
     for e in errors:
         print(" -", e)
     sys.exit(1)
-print("checks ok: xml well-formed, whitelist matches the manifest, no launcher entry")
+print("checks ok: XML, permissions, hidden app, and experimental IMS conference wiring")

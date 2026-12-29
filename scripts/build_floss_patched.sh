@@ -77,6 +77,7 @@ if [ -f "$AMRWB" ]; then
       # Experimental network conference (needs call waiting): delete the patch file to build without it
       if [ -f "$ROOT/patches/floss-conference.patch" ]; then
         log "applying floss-conference.patch"
+        git apply --check "$ROOT/patches/floss-conference.patch" >&2
         git apply "$ROOT/patches/floss-conference.patch" >&2
         EXPECTED_VERSION="1.0-vk13"
       fi
@@ -237,6 +238,14 @@ if [ -f "$ROOT/patches/floss-call-waiting-fix.patch" ]; then
     || { log "multipart call-waiting SDP support not present in the built dex"; exit 1; }
   grep -qa "extractInviteSdp" "$W/all.dex" \
     || { log "multipart SDP extraction helper not present in the built dex"; exit 1; }
+fi
+if [ -f "$ROOT/patches/floss-conference.patch" ]; then
+  grep -qa "conf-factory.ims" "$W/all.dex" \
+    || { log "IMS conference factory URI not present in the built dex"; exit 1; }
+  grep -qa "Merge needs two established calls" "$W/all.dex" \
+    || { log "IMS conference merge implementation not present in the built dex"; exit 1; }
+  grep -qa "Merge: conference" "$W/all.dex" \
+    || { log "IMS conference result handling not present in the built dex"; exit 1; }
 fi
 unzip -l "$W/FlossIms.apk" | grep -q "librnnoise_jni.so" || { log "rnnoise lib missing"; exit 1; }
 

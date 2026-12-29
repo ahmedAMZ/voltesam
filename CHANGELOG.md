@@ -1,3 +1,20 @@
+## v3.1.1 (experimental USSD-over-IMS routing groundwork)
+- Add CarrierConfig `carrier_ussd_method_int=1` (IMS preferred, not IMS-only).
+- Add source-only framework resource overlay scaffold for `config_allow_ussd_over_ims`.
+- IMPORTANT: the overlay is not compiled or installed, and Floss IMS still has no verified USSI signaling implementation. This release is groundwork only; it does not fix USSD during an active VoLTE call.
+
+## v3.1.0 (تجريبي) — 2026-12-29
+- تفعيل إعلان دعم IMS Conference في CarrierConfig حتى يظهر مسار دمج المكالمات في إطار أندرويد.
+- تضمين وفحص تنفيذ Floss IMS لدمج مكالمتين صوتيتين عبر 3GPP conference factory وSIP REFER.
+- الإضافة تجريبية وتعتمد على دعم سيرفر المؤتمر لدى المشغل؛ دعم Vodafone Egypt لم يتم التحقق منه بعد.
+- لا يوجد دعم لإدارة المشاركين أو Conference Event Package.
+
+**English**
+- Advertise IMS conference calling through CarrierConfig.
+- Verify the Floss IMS two-audio-call merge implementation using the 3GPP conference factory and SIP REFER.
+- Experimental and carrier-dependent; Vodafone Egypt support is not yet verified.
+- Conference participant management and conference event-package parsing are not supported.
+
 # سجل التغييرات / Changelog
 
 
