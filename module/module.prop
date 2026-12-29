@@ -1,6 +1,6 @@
 id=voltekeeper
 name=VoLTE Keeper (Floss IMS + watchdog)
-version=v3.1.1
-versionCode=48
+version=v3.1.0
+versionCode=47
 author=Ahmad
-description=VoLTE, HD voice, VoWiFi and experimental IMS conference merge + USSD-over-IMS routing groundwork | مكالمات VoLTE وHD وVoWiFi ودمج مكالمات IMS تجريبي. Tested: Galaxy A05s, Vodafone EG.
+description=VoLTE, HD voice, VoWiFi and experimental IMS conference merge | مكالمات VoLTE وHD وVoWiFi ودمج مكالمات IMS تجريبي. Tested: Galaxy A05s, Vodafone EG.

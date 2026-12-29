@@ -1,6 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <!-- Experimental only: enables AOSP's USSD-over-IMS code path. Do not deploy until
-         Floss/modem and Vodafone IMS USSD signaling have been verified. -->
-    <bool name="config_allow_ussd_over_ims">true</bool>
-</resources>

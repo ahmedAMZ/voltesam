@@ -52,8 +52,6 @@ class Keeper private constructor(private val app: Context) {
         private const val WFC_MODE_WIFI_PREFERRED = 2
         private const val EPDG_ADDRESS_PLMN = 1
         private const val EPDG_ADDRESS_PCO = 2
-        // AOSP CarrierConfigManager.USSD_OVER_IMS_PREFERRED (value 1).
-        private const val USSD_OVER_IMS_PREFERRED = 1
 
         private val CFG_TRUE = arrayOf(
             "carrier_volte_available_bool",
@@ -393,10 +391,6 @@ class Keeper private constructor(private val app: Context) {
             for (k in CFG_TRUE) b.putBoolean(k, true)
             for (k in CFG_FALSE) b.putBoolean(k, false)
             applyUtConfig(b)
-            // Experimental AOSP USSD-over-IMS routing preference. This does NOT
-            // enable the framework resource gate config_allow_ussd_over_ims;
-            // that requires a ROM framework overlay and verified IMS USSD support.
-            b.putInt("carrier_ussd_method_int", USSD_OVER_IMS_PREFERRED)
             for (key in IMS_CONFERENCE_CFG_TRUE) b.putBoolean(key, true)
             for (key in IMS_CONFERENCE_CFG_FALSE) b.putBoolean(key, false)
             val wfcOn = wfcEnabled()
@@ -410,7 +404,7 @@ class Keeper private constructor(private val app: Context) {
                 "overrideConfig", Int::class.javaPrimitiveType, PersistableBundle::class.java
             )
             m.invoke(ccm, subId, b)
-            Klog.i("sub $subId carrier config override applied (wfc=$wfcOn, USSD route=IMS-preferred policy only; framework gate/backend required, IMS conference=advertised; network support required${if (why.isEmpty()) "" else ", $why"})")
+            Klog.i("sub $subId carrier config override applied (wfc=$wfcOn, IMS conference=advertised; network support required${if (why.isEmpty()) "" else ", $why"})")
         } catch (t: Throwable) {
             Klog.i("sub $subId carrier config override failed: ${rootCause(t)}")
         }

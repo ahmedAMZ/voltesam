@@ -173,7 +173,3 @@ Remove the module in your root manager and reboot.
 Floss IMS comes from [phhusson/ims](https://github.com/phhusson/ims) and the [clangsdorff/ims](https://github.com/clangsdorff/ims) fork, under **GPL-2.0** (see `LICENSE-FLOSS-IMS`). All changes are in `patches/`.
 
 **Use at your own risk.** Do not rely on it for emergency calls without testing.
-
-## USSD عبر IMS (تجريبي - غير مكتمل)
-
-الإصدار 3.1.1 يضيف تفضيل CarrierConfig `carrier_ussd_method_int=1` (IMS preferred وليس IMS-only)، ويضيف سورس RRO تجريبي لتغيير `config_allow_ussd_over_ims` إلى true. لكن الـ RRO غير مبني أو مثبت، كما أن سورس Floss الحالي لا يحتوي تنفيذ USSD/USSI signaling متحققًا منه. لذلك **الميزة ليست جاهزة للاستخدام بعد**، ولن يمنع هذا الإصدار وحده هبوط المكالمة إلى CS عند إرسال USSD. لا تفعّل الـ overlay قبل إضافة تنفيذ USSI داخل IMS والتحقق من دعم المودم والشبكة.
