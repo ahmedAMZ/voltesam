@@ -1,5 +1,13 @@
 # سجل التغييرات / Changelog
 
+## v2.1.4 (تجريبي)
+- إصلاح استقبال المكالمة المنتظرة عندما يصل SIP INVITE بنوع `multipart/mixed`: استخراج جزء `application/sdp` فقط وتمريره لمحلل SDP، مع رفض الرسائل غير الصالحة بأمان.
+- الحفاظ على إصلاحات Call Waiting السابقة الخاصة بالمكالمة الأولى وHold/Resume، وإضافة فحص بناء للتأكد من تضمين دعم multipart في Floss.
+
+**English**
+- Fixed waiting-call INVITEs using `multipart/mixed` by extracting the `application/sdp` MIME part before SDP negotiation.
+- Preserved the existing first-call and Hold/Resume safeguards, and added a build-time check for the multipart handler.
+
 ## v2.1.3 (تجريبي)
 - تفعيل Ut في إعدادات الشبكة: `carrier_supports_ss_over_ut_bool`.
 

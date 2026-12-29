@@ -114,7 +114,9 @@ if [ -f "$ROOT/patches/floss-call-waiting.patch" ] \
   log "applying floss-call-waiting-fix.patch"
   git apply --check "$ROOT/patches/floss-call-waiting-fix.patch" >&2
   git apply "$ROOT/patches/floss-call-waiting-fix.patch" >&2
-  EXPECTED_VERSION="1.0-vk14"
+  # Extract application/sdp from multipart/mixed INVITEs before the SDP parser sees the body.
+  python3 "$ROOT/scripts/prepare_floss_call_waiting.py" "$PWD" >&2
+  EXPECTED_VERSION="1.0-vk15"
 fi
 
 # XCAP like the stock firmware: plain HTTP, 3gpp-gba User-Agent and GBA_ME authentication (builds on ut-xcap)
@@ -228,8 +230,13 @@ if [ -f "$ROOT/patches/floss-ut-xcap.patch" ]; then
   grep -qa "CS retry (CODE_LOCAL_CALL_CS_RETRY_REQUIRED)" "$W/all.dex" \
     || { log "UT CSFB fix (CODE_LOCAL_CALL_CS_RETRY_REQUIRED) not present in the built dex"; exit 1; }
 fi
-if [ -f "$ROOT/patches/floss-call-waiting-fix.patch" ] && ! grep -qa "Incoming waiting INVITE" "$W/all.dex"; then
-  log "call waiting fix patch not present in the built dex"; exit 1
+if [ -f "$ROOT/patches/floss-call-waiting-fix.patch" ]; then
+  grep -qa "Incoming waiting INVITE" "$W/all.dex" \
+    || { log "call waiting fix patch not present in the built dex"; exit 1; }
+  grep -qa "multipart/mixed" "$W/all.dex" \
+    || { log "multipart call-waiting SDP support not present in the built dex"; exit 1; }
+  grep -qa "extractInviteSdp" "$W/all.dex" \
+    || { log "multipart SDP extraction helper not present in the built dex"; exit 1; }
 fi
 unzip -l "$W/FlossIms.apk" | grep -q "librnnoise_jni.so" || { log "rnnoise lib missing"; exit 1; }
 
