@@ -405,12 +405,39 @@ diff --git a/app/src/main/java/me/phh/sip/SipHandler.kt b/app/src/main/java/me/p
 index 7bcde14..796a0b3 100644
 --- a/app/src/main/java/me/phh/sip/SipHandler.kt
 +++ b/app/src/main/java/me/phh/sip/SipHandler.kt
-@@ -707,6 +707,15 @@ class SipHandler(val ctxt: Context, val slotId: Int) {
+@@ -707,6 +707,40 @@ class SipHandler(val ctxt: Context, val slotId: Int) {
          startKeepalive()
      }
  
-+    // Network used for XCAP (UT) requests; null until the IMS network is up
-+    fun xcapNetwork(): Network? = imsNetwork
++    // Request a dedicated XCAP network (e.g. Vodafone EG "hos" APN, type=xcap) and fall back to imsNetwork
++    fun xcapNetwork(): Network? {
++        val req = NetworkRequest.Builder()
++            .addTransportType(NetworkCapabilities.TRANSPORT_CELLULAR)
++            .setNetworkSpecifier(TelephonyNetworkSpecifier.Builder().setSubscriptionId(subId).build())
++            .addCapability(NetworkCapabilities.NET_CAPABILITY_XCAP)
++            .build()
++        val latch = java.util.concurrent.CountDownLatch(1)
++        @Volatile var xcapNet: Network? = null
++        val cb = object : ConnectivityManager.NetworkCallback() {
++            override fun onAvailable(n: Network) {
++                xcapNet = n
++                latch.countDown()
++            }
++            override fun onUnavailable() {
++                latch.countDown()
++            }
++        }
++        return try {
++            connectivityManager.requestNetwork(req, cb, 5_000)
++            latch.await(5_500L, java.util.concurrent.TimeUnit.MILLISECONDS)
++            xcapNet ?: imsNetwork
++        } catch (t: Throwable) {
++            Rlog.w(TAG, "XCAP network request failed: ${t.javaClass.simpleName}")
++            imsNetwork
++        } finally {
++            runCatching { connectivityManager.unregisterNetworkCallback(cb) }
++        }
++    }
 +
 +    // Our SIP identity, used as the XCAP user (XUI) in simservs document paths
 +    fun userIdentity(): String = mySip

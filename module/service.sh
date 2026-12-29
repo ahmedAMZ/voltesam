@@ -59,6 +59,21 @@ EOF2
   done
 }
 
+# Verified from stock One UI 7 boot log (Galaxy A05s, Vodafone Egypt 60202):
+# supplementary services (UT/XCAP) use a dedicated "hos" APN of type "xcap" (IPv6 / IP roaming).
+ensure_xcap_apn() {
+  SIMS=$(getprop gsm.sim.operator.numeric | tr ',' ' ')
+  case " $SIMS " in *" 60202 "*) ;; *) return 0 ;; esac
+  have=$(content query --uri content://telephony/carriers --projection _id \
+         --where "numeric='60202' AND type LIKE '%xcap%'" 2>&1)
+  case "$have" in *Row:*) log "xcap APN for 60202 already present"; return 0 ;; esac
+  out=$(content insert --uri content://telephony/carriers \
+    --bind name:s:hos --bind numeric:s:60202 --bind mcc:s:602 --bind mnc:s:02 \
+    --bind apn:s:hos --bind type:s:xcap --bind protocol:s:IPV6 \
+    --bind roaming_protocol:s:IP --bind carrier_enabled:i:1 --bind user_visible:i:0 2>&1)
+  log "xcap APN (hos) for 60202 added: ${out:-ok}"
+}
+
 # Same idea as the call-fix module v5.4: keep the IMS/IWLAN/QNS apps out of Doze/standby (once, at boot).
 exempt_doze() {
   for pkg in "$IMS" "$APP" com.google.android.iwlan com.android.telephony.qns; do
@@ -79,7 +94,7 @@ pm grant "$APP" android.permission.READ_PHONE_STATE >/dev/null 2>&1
 am start-service "$APP/.KeeperService" >/dev/null 2>&1
 bind_ims
 
-( sleep 20; ensure_apn; sleep 60; ensure_apn ) &
+( sleep 20; ensure_apn; ensure_xcap_apn; sleep 60; ensure_apn; ensure_xcap_apn ) &
 
 # Echo fix (other side hears himself): merge Samsung's VoIP audio paths into the DEFAULT audio policy,
 # leaving the Bluetooth part stock. Self-validating with automatic rollback; see audiofix.sh.

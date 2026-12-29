@@ -1,5 +1,11 @@
 # سجل التغييرات / Changelog
 
+## v2.0.8 (تجريبي)
+
+- دعم APN الخاص بـ XCAP لفودافون مصر (`60202`) بناءً على لوج الروم الأصلي One UI 7:
+  - `module/service.sh`: إضافة دالة `ensure_xcap_apn()` لإضافة APN باسم **`hos`** ونوع **`xcap`** (`protocol=IPV6`, `roaming_protocol=IP`) لشريحة `60202` لو مش موجود.
+  - `patches/floss-ut-xcap.patch`: تحديث `SipHandler.xcapNetwork()` لطلب شبكة **`NET_CAPABILITY_XCAP`** على بيانات الشريحة (بمهلة 5 ثوانٍ) مع الرجوع إلى `imsNetwork` كاحتياطي لو غير متاحة.
+
 ## v2.0.7 (تجريبي)
 
 - إصلاح خطأ `Call settings error: Network or SIM card error` في صفحة *Additional settings* (`patches/floss-ut-xcap.patch`):
