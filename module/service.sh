@@ -97,6 +97,10 @@ log "service started (module $(grep -m1 '^version=' "$MODDIR/module.prop"))"
 exempt_doze
 log_vowifi_env
 pm grant "$APP" android.permission.READ_PHONE_STATE >/dev/null 2>&1
+# Floss IMS is a normal privileged app (no system uid), so these need a grant.
+for p in RECORD_AUDIO READ_PHONE_STATE ACCESS_FINE_LOCATION ACCESS_BACKGROUND_LOCATION; do
+  out=$(pm grant "$IMS" "android.permission.$p" 2>&1) || log "grant $p failed: $out"
+done
 am start-service "$APP/.KeeperService" >/dev/null 2>&1
 bind_ims
 

@@ -139,6 +139,10 @@ chmod +x gradlew
 # Attempts, in order:
 #  1. init script that puts app/libs/android.jar first on every JavaCompile bootstrap classpath
 #  2. the shadowing classes removed from the SDK jar (what the Floss README does), fresh Gradle home
+# No shared system uid: with it, a ROM with another platform key boot loops on this APK.
+log "applying floss-privileged-app.patch"
+git apply "$ROOT/patches/floss-privileged-app.patch" >&2
+
 cat > "$W/bootcp.gradle" <<EOF
 allprojects {
   tasks.withType(JavaCompile).configureEach {
@@ -175,6 +179,9 @@ log "zipalign + sign with the AOSP test platform key (same key as the stock Flos
 "$BT/apksigner" verify "$W/FlossIms.apk" >&2
 
 log "sanity checks on the result"
+if "$BT/aapt2" dump xmltree --file AndroidManifest.xml "$W/FlossIms.apk" | grep -q sharedUserId; then
+  log "FlossIms still declares sharedUserId: would boot loop other ROMs"; exit 1
+fi
 "$BT/aapt2" dump badging "$W/FlossIms.apk" | grep -q "package: name='com.langsdorff.flossims'" \
   || { log "unexpected package name"; exit 1; }
 "$BT/aapt2" dump badging "$W/FlossIms.apk" | grep -q "versionName='$EXPECTED_VERSION'" \

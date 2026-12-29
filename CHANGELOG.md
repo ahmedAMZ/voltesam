@@ -1,5 +1,14 @@
 # سجل التغييرات / Changelog
 
+## v2.1.2 (تجريبي)
+
+- إصلاح bootloop على الرومات غير PixelOS: Floss بقى تطبيق privileged عادي من غير system UID، فتوقيع الروم مبقاش يفرق.
+- لو جاي من نسخة أقدم: امسح الموديول، اعمل ريبوت، وبعدين ثبّت دي.
+
+**English**
+- No more boot loop on other ROMs: Floss IMS no longer shares the system uid.
+- Upgrading: remove the old module, reboot, then install.
+
 ## v2.1.1 (تجريبي)
 - إرجاع APN الـ `hos` لـ IPV4V6 لأن الشبكة بترفض IPv6 بس، وتسجيل عناوين وDNS شبكة XCAP.
 

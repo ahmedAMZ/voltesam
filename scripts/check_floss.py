@@ -36,6 +36,12 @@ if not declared:
     print("aapt2 returned no permissions: cannot verify")
     sys.exit(2)
 
+tree = subprocess.run([aapt2, "dump", "xmltree", "--file", "AndroidManifest.xml", apk],
+                      capture_output=True, text=True).stdout
+if "sharedUserId" in tree:
+    print("UNSAFE: sharedUserId ties the APK to the ROM's platform key (boot loop)")
+    sys.exit(1)
+
 wl = set()
 for f in glob.glob(os.path.join(root, "system/etc/permissions/privapp-permissions-*.xml")):
     for p in ET.parse(f).getroot().iter("permission"):
