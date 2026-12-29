@@ -57,11 +57,14 @@ class Keeper private constructor(private val app: Context) {
             "carrier_volte_available_bool",
             "carrier_volte_provisioned_bool",
             "editable_enhanced_4g_lte_bool",
-            "enhanced_4g_lte_on_by_default_bool"
+            "enhanced_4g_lte_on_by_default_bool",
+            // Without it Android keeps the UT capability off and never asks for call settings over XCAP
+            "carrier_supports_ss_over_ut_bool"
         )
         private val CFG_FALSE = arrayOf(
             "carrier_volte_provisioning_required_bool",
             "carrier_ims_gba_required_bool",
+            "carrier_ut_provisioning_required_bool",
             "hide_enhanced_4g_lte_bool"
         )
         private val WFC_CFG_TRUE = arrayOf(

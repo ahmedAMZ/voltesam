@@ -1,5 +1,11 @@
 # سجل التغييرات / Changelog
 
+## v2.1.3 (تجريبي)
+- تفعيل Ut في إعدادات الشبكة: `carrier_supports_ss_over_ut_bool`.
+
+**English**
+- Enable supplementary services over Ut in the carrier config.
+
 ## v2.1.2 (تجريبي)
 
 - إصلاح bootloop على الرومات غير PixelOS: Floss بقى تطبيق privileged عادي من غير system UID، فتوقيع الروم مبقاش يفرق.
