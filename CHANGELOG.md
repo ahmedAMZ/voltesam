@@ -1,3 +1,16 @@
+## v3.2.0 (تجريبي)
+- دعم أكواد USSD على VoLTE / الواي فاي (3GPP TS 24.390). مقفول افتراضيًا، ويتفعل بـ `resetprop -p persist.voltekeeper.ussi 1` وبعدها ريبوت.
+
+**English**
+- USSD over IMS (USSI), opt-in with persist.voltekeeper.ussi=1.
+
+## v3.1.1 (تجريبي)
+- دمج المكالمات بقى يستنى نتيجة كل REFER من NOTIFY قبل ما يعتبر الطرف انضم، ولو فشل مكالمته الأصلية متتقفلش.
+- المكالمة المنتظرة بتتنقل الأول، وانتظار حفظ بيانات المؤتمر بدل المهلة الثابتة، ونتيجة واحدة بس للنظام.
+
+**English**
+- Merge waits for each REFER's NOTIFY result; a participant that was not moved keeps its own call.
+
 ## v3.1.0 (تجريبي) — 2026-12-29
 - تفعيل إعلان دعم IMS Conference في CarrierConfig حتى يظهر مسار دمج المكالمات في إطار أندرويد.
 - تضمين وفحص تنفيذ Floss IMS لدمج مكالمتين صوتيتين عبر 3GPP conference factory وSIP REFER.

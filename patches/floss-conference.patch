@@ -120,10 +120,32 @@ index 2155238..39e9f8e 100644
  
          currentSip = handler
 diff --git a/app/src/main/java/me/phh/sip/SipHandler.kt b/app/src/main/java/me/phh/sip/SipHandler.kt
-index 0d73792..968e1ef 100644
+index 0d73792..cd5b8e9 100644
 --- a/app/src/main/java/me/phh/sip/SipHandler.kt
 +++ b/app/src/main/java/me/phh/sip/SipHandler.kt
-@@ -1045,7 +1045,7 @@ class SipHandler(val ctxt: Context, val slotId: Int) {
+@@ -412,6 +412,13 @@ class SipHandler(val ctxt: Context, val slotId: Int) {
+             // message without call-id should never happen, close connection
+             return false
+         }
++        val referred = pendingRefer
++        if (referred != null && callId == referred.callId &&
++            response.headers["cseq"]?.firstOrNull() == referred.cseq) {
++            if (response.statusCode >= 200) Rlog.d(TAG, "REFER answered ${response.statusCode}")
++            if (response.statusCode >= 300) referred.finish(response.statusCode)
++            return true
++        }
+         val reinvite = pendingReinvite
+         if (reinvite != null && callId == reinvite.callId &&
+             response.headers["cseq"]?.firstOrNull() == reinvite.cseq) {
+@@ -649,6 +656,7 @@ class SipHandler(val ctxt: Context, val slotId: Int) {
+         setRequestCallback(SipMethod.PRACK, ::handlePrack)
+         setRequestCallback(SipMethod.CANCEL, ::handleCancel)
+         setRequestCallback(SipMethod.BYE, ::handleCancel)
++        setRequestCallback(SipMethod.NOTIFY, ::handleNotify)
+         setRequestCallback(SipMethod.UPDATE, ::handleUpdate)
+         setRequestCallback(SipMethod.ACK) { 0 }
+         handleResponse(regReply)
+@@ -1045,7 +1053,7 @@ class SipHandler(val ctxt: Context, val slotId: Int) {
      }
  
      fun handleUpdate(request: SipRequest): Int {
@@ -132,7 +154,7 @@ index 0d73792..968e1ef 100644
          val call = currentCall
          if (call == null || request.headers["call-id"]?.firstOrNull() != activeCallId) return 481
          val ipType = if(call.rtpRemoteAddr is Inet6Address) "IP6" else "IP4"
-@@ -1125,8 +1125,8 @@ a=sendrecv
+@@ -1125,8 +1133,8 @@ a=sendrecv
  
      fun handleCancel(request: SipRequest): Int {
          val callId = request.headers["call-id"]?.firstOrNull()
@@ -143,7 +165,7 @@ index 0d73792..968e1ef 100644
              return 200
          }
          if (callId == null || callId != activeCallId) {
-@@ -1156,10 +1156,7 @@ a=sendrecv
+@@ -1156,10 +1164,7 @@ a=sendrecv
          outgoingInvite = null
          incomingInvite = null
          synchronized(prAckWaitLock) { prAckWaitLock.notifyAll() }
@@ -155,7 +177,7 @@ index 0d73792..968e1ef 100644
      }
  
      private fun dropCall() {
-@@ -1205,7 +1202,7 @@ a=sendrecv
+@@ -1205,7 +1210,7 @@ a=sendrecv
      // Keypad digits are sent by the uplink thread as RFC 4733 events
  
      fun sendDtmf(callId: String, digit: Char) {
@@ -164,7 +186,7 @@ index 0d73792..968e1ef 100644
          val event = "0123456789*#ABCD".indexOf(digit.uppercaseChar())
          if (event < 0 || !state.started.get() || state.stopped.get()) return
          Rlog.d(TAG, "Queueing DTMF event")
-@@ -1662,7 +1659,7 @@ a=sendrecv
+@@ -1662,7 +1667,7 @@ a=sendrecv
       */
  
      var respInFlight: SipResponse? = null
@@ -173,7 +195,7 @@ index 0d73792..968e1ef 100644
          if (!imsReady || controlSocketOrNull() == null) {
              // Failing in INITIATED state lets telephony redial over CS
              Rlog.w(TAG, "Not registered, failing the call")
-@@ -1673,7 +1670,7 @@ a=sendrecv
+@@ -1673,7 +1678,7 @@ a=sendrecv
              }, 300L)
              return id
          }
@@ -182,7 +204,7 @@ index 0d73792..968e1ef 100644
          media = MediaState()
          currentCall = null
          val callIdHeader = generateCallId()
-@@ -1732,7 +1729,7 @@ a=sendrecv
+@@ -1732,7 +1737,7 @@ a=sendrecv
  
              // RFC 3966 5.1.5: global numbers (+...) must not carry phone-context; some IMS cores silently drop them
              val dial = (PhoneNumberUtils.stripSeparators(phoneNumber) ?: phoneNumber).trim()
@@ -191,7 +213,7 @@ index 0d73792..968e1ef 100644
                  "tel:$dial"
              } else {
                  "tel:$dial;phone-context=ims.mnc$mnc.mcc$mcc.3gppnetwork.org"
-@@ -2120,7 +2117,8 @@ a=sendrecv
+@@ -2120,7 +2125,8 @@ a=sendrecv
          val outSocket: DatagramSocket?,
          val media: MediaState,
      )
@@ -201,7 +223,7 @@ index 0d73792..968e1ef 100644
  
      private fun currentSlot(): Slot? = activeCallId?.let {
          Slot(it, currentCall, incomingInvite, outgoingInvite, outgoingRtpSocket, media)
-@@ -2135,9 +2133,9 @@ a=sendrecv
+@@ -2135,9 +2141,9 @@ a=sendrecv
          media = slot.media
      }
  
@@ -213,7 +235,7 @@ index 0d73792..968e1ef 100644
          activeCallId = null
          currentCall = null
          incomingInvite = null
-@@ -2145,24 +2143,112 @@ a=sendrecv
+@@ -2145,24 +2151,156 @@ a=sendrecv
          outgoingRtpSocket = null
      }
  
@@ -256,27 +278,48 @@ index 0d73792..968e1ef 100644
 +        return "$uri?Replaces=$encoded&Require=replaces"
 +    }
 +
-+    // Asks the conference server, inside our dialog with it, to take over one participant
-+    private fun refer(conference: Call, uri: String): Boolean {
-+        val target = conference.remoteTarget ?: return false
++    // One REFER at a time: 202 only means "received", the result comes in NOTIFY sipfrags (RFC 3515)
++    private class Refer(val callId: String, val cseq: String) {
++        val finished = java.util.concurrent.CountDownLatch(1)
++        @Volatile var status = 0
++        fun finish(code: Int) { status = code; finished.countDown() }
++    }
++    @Volatile private var pendingRefer: Refer? = null
++
++    fun handleNotify(request: SipRequest): Int {
++        val refer = pendingRefer ?: return 200
++        if (request.headers["call-id"]?.firstOrNull() != refer.callId) return 200
++        val event = (request.headers["event"] ?: request.headers["o"])?.firstOrNull()?.lowercase() ?: return 200
++        if (!event.startsWith("refer")) return 200
++        // The id parameter names the REFER by its CSeq number; a late NOTIFY of an earlier one is skipped
++        val id = Regex(";\\s*id=(\\d+)").find(event)?.groupValues?.get(1)
++        if (id != null && id != refer.cseq.substringBefore(" ")) return 200
++        val code = Regex("^SIP/2\\.0 (\\d{3})").find(request.body.toString(Charsets.UTF_8).trim())
++            ?.groupValues?.get(1)?.toInt() ?: return 200
++        Rlog.d(TAG, "REFER progress $code")
++        if (code >= 200) refer.finish(code)
++        return 200
++    }
++
++    // Asks the conference server, inside our dialog with it, to take over one participant.
++    // Returns the final SIP status, or 0 if the server never reported one.
++    private fun refer(conference: Call, uri: String): Int {
++        val target = conference.remoteTarget ?: return 500
 +        val dialog = conference.callHeaders.filterKeys { it in listOf("from", "to", "call-id", "route") }
 +        val headers = commonHeaders + dialog + mapOf(
 +            "refer-to" to listOf("<$uri>"),
 +            "referred-by" to listOf("<$mySip>"),
 +            "contact" to listOf(dialogContact())) + accessNetworkInfo()
 +        val request = SipRequest(SipMethod.REFER, target, headers)
-+        val latch = java.util.concurrent.CountDownLatch(1)
-+        var ok = false
-+        pendingReinvite = Reinvite(request.headers["call-id"]!![0], request.headers["cseq"]!![0]) { response ->
-+            if (response.statusCode >= 200) {
-+                ok = response.statusCode < 300
-+                Rlog.d(TAG, "REFER answered ${response.statusCode}")
-+                latch.countDown()
-+            }
++        val waiting = Refer(request.headers["call-id"]!![0], request.headers["cseq"]!![0])
++        pendingRefer = waiting
++        try {
++            if (!send(request)) return 500
++            waiting.finished.await(20, java.util.concurrent.TimeUnit.SECONDS)
++            return waiting.status
++        } finally {
++            pendingRefer = null
 +        }
-+        if (!send(request)) return false
-+        latch.await(10, java.util.concurrent.TimeUnit.SECONDS)
-+        return ok
 +    }
 +
 +    private fun holdAndWait(callId: String, hold: Boolean): Boolean {
@@ -289,19 +332,22 @@ index 0d73792..968e1ef 100644
 +
 +    // Network conference (3GPP TS 24.147): call the conference factory, then REFER both calls into it
 +    fun merge(activeId: String, onConference: (String) -> Unit, done: (Boolean) -> Unit) {
-+        worker("merge", { done(false) }) {
++        // Telephony gets exactly one result, even if the cleanup after it throws
++        val reported = java.util.concurrent.atomic.AtomicBoolean(false)
++        val report = { ok: Boolean -> if (reported.compareAndSet(false, true)) done(ok) }
++        worker("merge", { report(false) }) {
 +            select(activeId)
 +            val slots = listOfNotNull(currentSlot()) + parked
 +            val targets = slots.mapNotNull { referTarget(it) }
 +            if (activeCallId != activeId || slots.size != 2 || targets.size != 2 ||
 +                slots.any { !it.media.started.get() }) {
 +                Rlog.w(TAG, "Merge needs two established calls")
-+                done(false)
++                report(false)
 +                return@worker
 +            }
 +            val wasHeld = media.held.get()
 +            if (!wasHeld && !holdAndWait(activeId, true)) {
-+                done(false)
++                report(false)
 +                return@worker
 +            }
 +
@@ -312,19 +358,39 @@ index 0d73792..968e1ef 100644
 +            var waited = 0
 +            while (!answered.await(500, java.util.concurrent.TimeUnit.MILLISECONDS) &&
 +                activeCallId == conferenceId && waited < 60) waited++
-+            // The 200 OK is reported before the dialog is stored
-+            if (answered.count == 0L) Thread.sleep(1500)
-+            val conference = currentCall.takeIf { activeCallId == conferenceId && answered.count == 0L }
-+            val accepted = if (conference == null) 0 else targets.count { refer(conference, it) }
-+            Rlog.d(TAG, "Merge: conference ${conference != null}, $accepted of 2 calls moved")
++            // The 200 OK is reported before the dialog is stored: wait for it
++            fun ready() = currentCall?.takeIf { call ->
++                activeCallId == conferenceId && call.remoteTarget != null &&
++                    call.callHeaders["to"]?.firstOrNull()?.contains(";tag=") == true
++            }
++            var tries = 0
++            while (answered.count == 0L && activeCallId == conferenceId && ready() == null && tries++ < 50)
++                Thread.sleep(100)
++            val conference = if (answered.count == 0L) ready() else null
 +
-+            if (accepted != 2) {
++            // The held call goes first: if the server refuses it, nothing has been lost
++            var moved = 0
++            if (conference != null) {
++                for ((slot, uri) in slots.zip(targets).reversed()) {
++                    val status = refer(conference, uri)
++                    // Without any NOTIFY, the network hanging up the old dialog is the proof
++                    if (status in 200..299 || (status == 0 && findParked(slot.id) == null)) moved++
++                    else {
++                        Rlog.w(TAG, "Merge: participant not moved, status $status")
++                        break
++                    }
++                }
++            }
++            Rlog.d(TAG, "Merge: conference ${conference != null}, $moved of 2 calls moved")
++
++            if (moved != 2) {
++                // A call that was not moved keeps its own dialog
 +                terminateCall(conferenceId)
 +                if (!wasHeld) holdAndWait(activeId, false)
-+                done(false)
++                report(false)
 +                return@worker
 +            }
-+            done(true)
++            report(true)
 +            // The network normally hangs up the replaced calls itself
 +            Thread.sleep(8000)
 +            slots.forEach { slot -> if (findParked(slot.id) != null) terminateCall(slot.id) }
@@ -334,7 +400,7 @@ index 0d73792..968e1ef 100644
      fun acceptCall(callId: String) { select(callId); acceptCall() }
      fun rejectCall(callId: String) { select(callId); rejectCall() }
      fun terminateCall(callId: String) {
-@@ -2255,9 +2341,9 @@ ${qosLines}a=sendrecv
+@@ -2255,9 +2393,9 @@ ${qosLines}a=sendrecv
          val callId = request.headers["call-id"]?.firstOrNull() ?: return 400
          if (activeCallId != null) {
              if (callId == activeCallId) return handleReinvite(request, currentCall)

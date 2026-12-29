@@ -146,6 +146,13 @@ chmod +x gradlew
 log "applying floss-privileged-app.patch"
 git apply "$ROOT/patches/floss-privileged-app.patch" >&2
 
+# USSD codes over IMS (TS 24.390), used only with persist.voltekeeper.ussi=1. Applied last:
+# it sits on top of the conference patch. Delete the file to build without it.
+if [ -f "$ROOT/patches/floss-ussd.patch" ]; then
+  log "applying floss-ussd.patch"
+  git apply "$ROOT/patches/floss-ussd.patch" >&2
+fi
+
 cat > "$W/bootcp.gradle" <<EOF
 allprojects {
   tasks.withType(JavaCompile).configureEach {
@@ -238,6 +245,9 @@ if [ -f "$ROOT/patches/floss-call-waiting-fix.patch" ]; then
     || { log "multipart call-waiting SDP support not present in the built dex"; exit 1; }
   grep -qa "extractInviteSdp" "$W/all.dex" \
     || { log "multipart SDP extraction helper not present in the built dex"; exit 1; }
+fi
+if [ -f "$ROOT/patches/floss-ussd.patch" ] && ! grep -qa "g.3gpp.ussd" "$W/all.dex"; then
+  log "USSD over IMS not present in the built dex"; exit 1
 fi
 if [ -f "$ROOT/patches/floss-conference.patch" ]; then
   grep -qa "conf-factory.ims" "$W/all.dex" \
