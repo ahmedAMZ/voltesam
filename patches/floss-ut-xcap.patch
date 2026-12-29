@@ -405,7 +405,7 @@ diff --git a/app/src/main/java/me/phh/sip/SipHandler.kt b/app/src/main/java/me/p
 index 7bcde14..796a0b3 100644
 --- a/app/src/main/java/me/phh/sip/SipHandler.kt
 +++ b/app/src/main/java/me/phh/sip/SipHandler.kt
-@@ -707,6 +707,40 @@ class SipHandler(val ctxt: Context, val slotId: Int) {
+@@ -707,6 +707,42 @@ class SipHandler(val ctxt: Context, val slotId: Int) {
          startKeepalive()
      }
  
@@ -417,7 +417,7 @@ index 7bcde14..796a0b3 100644
 +            .addCapability(NetworkCapabilities.NET_CAPABILITY_XCAP)
 +            .build()
 +        val latch = java.util.concurrent.CountDownLatch(1)
-+        @Volatile var xcapNet: Network? = null
++        var xcapNet: Network? = null
 +        val cb = object : ConnectivityManager.NetworkCallback() {
 +            override fun onAvailable(n: Network) {
 +                xcapNet = n
