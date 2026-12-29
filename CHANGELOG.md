@@ -1,3 +1,9 @@
+## v3.2.1 (تجريبي)
+- كود USSD أثناء مكالمة VoLTE / الواي فاي مبقاش ينزل لـ 3G ويفصل المكالمة: بيتجرب على IMS بس، ولو الشبكة مش بتدعمه بيفشل والمكالمة تفضل.
+
+**English**
+- A USSD code dialled during an IMS call no longer falls back to CS and drops the call.
+
 ## v3.2.0 (تجريبي)
 - دعم أكواد USSD على VoLTE / الواي فاي (3GPP TS 24.390). مقفول افتراضيًا، ويتفعل بـ `resetprop -p persist.voltekeeper.ussi 1` وبعدها ريبوت.
 

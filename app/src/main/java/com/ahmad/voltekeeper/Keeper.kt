@@ -393,9 +393,9 @@ class Keeper private constructor(private val app: Context) {
             applyUtConfig(b)
             for (key in IMS_CONFERENCE_CFG_TRUE) b.putBoolean(key, true)
             for (key in IMS_CONFERENCE_CFG_FALSE) b.putBoolean(key, false)
-            // USSD over IMS is opt-in: many networks only answer codes over CS.
-            // 1 = USSD_OVER_IMS_PREFERRED
-            if (prop("persist.voltekeeper.ussi", "0") == "1") b.putInt("carrier_ussd_method_int", 1)
+            // 1 = USSD_OVER_IMS_PREFERRED, so Floss sees every code: during a call it must not
+            // go to CS (3G drops the call). With no call up Floss hands it straight back to CS.
+            b.putInt("carrier_ussd_method_int", 1)
             val wfcOn = wfcEnabled()
             if (wfcOn) {
                 for (k in WFC_CFG_TRUE) b.putBoolean(k, true)

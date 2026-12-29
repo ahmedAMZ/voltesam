@@ -151,6 +151,7 @@ git apply "$ROOT/patches/floss-privileged-app.patch" >&2
 if [ -f "$ROOT/patches/floss-ussd.patch" ]; then
   log "applying floss-ussd.patch"
   git apply "$ROOT/patches/floss-ussd.patch" >&2
+  python3 "$ROOT/scripts/apply_ussd_in_call.py" "$PWD" >&2
 fi
 
 cat > "$W/bootcp.gradle" <<EOF
