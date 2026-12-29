@@ -7,7 +7,7 @@ index 745802c..a1db0c5 100644
          targetSdk 33
          versionCode 67
 -        versionName "1.0-vk13"
-+        versionName "1.0-vk15"
++        versionName "1.0-vk14"
  
          testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
          /*externalNativeBuild {
@@ -171,7 +171,7 @@ index cd3711c..2891e1a 100644
  
          val owner = if (call.outgoing) "-" else request.destination.substringAfter("sip:").substringBefore("@")
          val sessionExpires = request.headers["session-expires"]?.firstOrNull()
-@@ -2360,33 +2382,77 @@ ${qosLines}a=sendrecv
+@@ -2360,33 +2382,42 @@ ${qosLines}a=sendrecv
              headers = headers + ("session-expires" to listOf(sessionExpires))
              if (sessionExpires.contains("refresher=uac")) headers = headers + ("require" to listOf("timer"))
          }
@@ -191,48 +191,13 @@ index cd3711c..2891e1a 100644
          return 0
      }
  
-+    // SIP bodies may be multipart/mixed (for example, SDP plus an ISUP body).
-+    // Only the application/sdp part is passed to the existing SDP negotiator.
-+    private fun extractInviteSdp(contentType: String, body: ByteArray): ByteArray? {
-+        val mediaType = contentType.substringBefore(';').trim()
-+        if (mediaType.equals("application/sdp", ignoreCase = true)) return body
-+        if (!mediaType.equals("multipart/mixed", ignoreCase = true)) return null
-+
-+        val boundary = Regex("(?:^|;)\\s*boundary\\s*=\\s*(?:\"([^\"]+)\"|([^;\\s]+))", RegexOption.IGNORE_CASE)
-+            .find(contentType)?.let { it.groups[1]?.value ?: it.groups[2]?.value }
-+            ?.takeIf { it.isNotBlank() && it.length <= 70 } ?: return null
-+        val raw = body.toString(Charsets.ISO_8859_1)
-+        val delimiter = Regex("(?m)^--${Regex.escape(boundary)}(--)?[ \\t]*\\r?$")
-+        val delimiters = delimiter.findAll(raw).toList()
-+        for (index in 0 until delimiters.lastIndex) {
-+            if (delimiters[index].groups[1] != null) break
-+            var part = raw.substring(delimiters[index].range.last + 1, delimiters[index + 1].range.first)
-+                .trimStart('\r', '\n')
-+            val separator = part.indexOf("\r\n\r\n").takeIf { it >= 0 }
-+                ?: part.indexOf("\n\n").takeIf { it >= 0 }
-+            if (separator != null) {
-+                val headerText = part.substring(0, separator)
-+                val partType = headerText.lineSequence()
-+                    .firstOrNull { it.substringBefore(':').trim().equals("Content-Type", ignoreCase = true) }
-+                    ?.substringAfter(':', "")?.trim()
-+                if (partType?.substringBefore(';')?.trim()?.equals("application/sdp", ignoreCase = true) == true) {
-+                    val separatorLength = if (part.startsWith("\r\n", separator)) 4 else 2
-+                    val payload = part.substring(separator + separatorLength).trimEnd('\r', '\n')
-+                    if (payload.isNotBlank()) return payload.toByteArray(Charsets.ISO_8859_1)
-+                    return null
-+                }
-+            }
-+        }
-+        return null
-+    }
-+
      fun handleCall(request: SipRequest): Int {
 -        val contentType = request.headers["content-type"]?.get(0)
 -        if (contentType != "application/sdp") return 404
-+        val contentType = request.headers["content-type"]?.firstOrNull()?.trim() ?: return 404
-+        val sdpBody = extractInviteSdp(contentType, request.body) ?: run {
-+            Rlog.w(TAG, "Rejecting INVITE with unsupported or malformed Content-Type: ${contentType.substringBefore(';')}")
-+            return if (contentType.substringBefore(';').trim().equals("multipart/mixed", ignoreCase = true)) 400 else 415
++        val contentType = request.headers["content-type"]?.firstOrNull()?.trim()
++        if (contentType == null || !contentType.startsWith("application/sdp", ignoreCase = true)) {
++            Rlog.w(TAG, "Rejecting INVITE with unsupported Content-Type: $contentType")
++            return 404
 +        }
          val callId = request.headers["call-id"]?.firstOrNull() ?: return 400
          if (activeCallId != null) {

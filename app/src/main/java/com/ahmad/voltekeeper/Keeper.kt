@@ -58,13 +58,15 @@ class Keeper private constructor(private val app: Context) {
             "carrier_volte_provisioned_bool",
             "editable_enhanced_4g_lte_bool",
             "enhanced_4g_lte_on_by_default_bool",
-            // Without it Android keeps the UT capability off and never asks for call settings over XCAP
-            "carrier_supports_ss_over_ut_bool"
         )
+        // UT is deliberately kept separate from the general VoLTE carrier settings.
+        // These two flags expose/allow the framework UT path on this GSI; they do NOT
+        // implement XCAP. Floss IMS (PhhUt) remains the ImsUt/XCAP provider.
+        private val UT_CFG_TRUE = arrayOf("carrier_supports_ss_over_ut_bool")
+        private val UT_CFG_FALSE = arrayOf("carrier_ut_provisioning_required_bool")
         private val CFG_FALSE = arrayOf(
             "carrier_volte_provisioning_required_bool",
             "carrier_ims_gba_required_bool",
-            "carrier_ut_provisioning_required_bool",
             "hide_enhanced_4g_lte_bool"
         )
         private val WFC_CFG_TRUE = arrayOf(
@@ -376,6 +378,7 @@ class Keeper private constructor(private val app: Context) {
             val b = PersistableBundle()
             for (k in CFG_TRUE) b.putBoolean(k, true)
             for (k in CFG_FALSE) b.putBoolean(k, false)
+            applyUtConfig(b)
             val wfcOn = wfcEnabled()
             if (wfcOn) {
                 for (k in WFC_CFG_TRUE) b.putBoolean(k, true)
@@ -391,6 +394,18 @@ class Keeper private constructor(private val app: Context) {
         } catch (t: Throwable) {
             Klog.i("sub $subId carrier config override failed: ${rootCause(t)}")
         }
+    }
+
+    /**
+     * Advertises UT support to Android's telephony framework on this GSI.
+     * The framework owns the UT interface and request lifecycle, while Floss IMS
+     * supplies the actual ImsUt/XCAP implementation. Keep these policy flags
+     * separate from the generic VoLTE switches so they cannot be mistaken for
+     * an XCAP implementation or silently removed during unrelated config edits.
+     */
+    private fun applyUtConfig(bundle: PersistableBundle) {
+        for (key in UT_CFG_TRUE) bundle.putBoolean(key, true)
+        for (key in UT_CFG_FALSE) bundle.putBoolean(key, false)
     }
 
     /** Turns "VoLTE / Enhanced 4G LTE" on once per SIM, and then respects the user's choice. */

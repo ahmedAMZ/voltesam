@@ -8,6 +8,17 @@
 
 **اتعمل واتجرّب على:** Samsung Galaxy A05s، روم PixelOS 16 GSI فوق vendor سامسونج One UI 7، شبكة فودافون مصر. أي جهاز أو شبكة تانية لسه ما اتجربوش.
 
+## إعدادات UT (الخدمات التكميلية)
+
+على PixelOS 16 GSI المستخدم في الاختبار، ظهور UT Interface يعتمد على قيمتي CarrierConfig التاليتين، لذلك يحتفظ بهما Keeper بشكل مستقل عن إعدادات VoLTE العامة:
+
+- `carrier_supports_ss_over_ut_bool=true`: يعلن للـ Android CarrierConfig أن خدمات الشبكة التكميلية مدعومة عبر UT، فيسمح للـ Framework بإظهار/استخدام مسار UT.
+- `carrier_ut_provisioning_required_bool=false`: يمنع اشتراط provisioning إضافي قبل إتاحة مسار UT.
+
+**مهم:** القيمتان لا تنفذان XCAP ولا تتصلان بسيرفر الشبكة. Android Framework يدير واجهة UT وطلبات الخدمات، لكن تنفيذ `ImsUt` وطلبات XCAP الفعلية يظل مقدماً بواسطة Floss IMS (`PhhUt`) والباتشات الموجودة في `patches/floss-ut-xcap.patch` و`patches/floss-ut-gba.patch`. لذلك لا يمكن حذف Floss UT/XCAP implementation والاعتماد على CarrierConfig وحده.
+
+هذه النسخة تفصل القيمتين برمجياً داخل Keeper فقط؛ لم يتم إنشاء RRO/CarrierConfig overlay مستقل، لأن المشروع الحالي لا يحتوي على آلية بناء أو تثبيت overlay متحقق منها لهذا الروم.
+
 ## الحالة
 
 | الميزة | الحالة |
@@ -79,7 +90,18 @@ A **Magisk / KernelSU / APatch** module that brings **VoLTE and Wi-Fi Calling** 
 
 **Built and tested on:** Samsung Galaxy A05s, PixelOS 16 GSI on a One UI 7 vendor, Vodafone Egypt. Other devices and carriers are untested.
 
-### Status
+### UT (supplementary services) configuration
+
+On the tested PixelOS 16 GSI, UT Interface availability depends on these CarrierConfig values, which Keeper keeps separate from the general VoLTE switches:
+
+- `carrier_supports_ss_over_ut_bool=true` advertises supplementary services over UT to Android CarrierConfig and allows the framework UT path.
+- `carrier_ut_provisioning_required_bool=false` removes the additional provisioning requirement before the UT path is exposed.
+
+**Important:** these flags do not implement XCAP or contact the operator server. Android Framework manages the UT interface and service requests, while Floss IMS (`PhhUt`) still supplies the `ImsUt` and actual XCAP implementation through the existing `floss-ut-xcap.patch` and `floss-ut-gba.patch`. CarrierConfig alone is not a replacement for that implementation.
+
+This release separates the two flags in Keeper's code; it does not add a standalone RRO/CarrierConfig overlay because this project has no verified overlay build/install path for this ROM.
+
+## Status
 
 | Feature | State |
 |---|---|
