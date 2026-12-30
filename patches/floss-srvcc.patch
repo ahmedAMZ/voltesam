@@ -1,0 +1,116 @@
+diff --git a/app/src/main/java/me/phh/ims/PhhMmTelFeature.kt b/app/src/main/java/me/phh/ims/PhhMmTelFeature.kt
+index 5358cea..bdf7a7d 100644
+--- a/app/src/main/java/me/phh/ims/PhhMmTelFeature.kt
++++ b/app/src/main/java/me/phh/ims/PhhMmTelFeature.kt
+@@ -313,6 +313,45 @@ class PhhMmTelFeature(val slotId: Int) : PhhMmTelFeatureProtected(slotId) {
+         }
+     }
+ 
++    // Android 14+ MmTelFeature methods. The build jar is older, so no "override": the framework
++    // still calls them because the names and signatures match.
++    @Suppress("unused")
++    fun notifySrvccStarted(consumer: java.util.function.Consumer<List<Any>>) {
++        Rlog.d(TAG, "SRVCC started")
++        val calls = currentSip?.srvccStarted().orEmpty()
++        val list = runCatching {
++            val constructor = Class.forName("android.telephony.ims.SrvccCall")
++                .getConstructor(String::class.java, Int::class.javaPrimitiveType, ImsCallProfile::class.java)
++            calls.map { call ->
++                val profile = ImsCallProfile(ImsCallProfile.SERVICE_TYPE_NORMAL, ImsCallProfile.CALL_TYPE_VOICE)
++                Regex("(?:tel|sip):([+0-9*#]+)").find(call.remoteHeader)?.groupValues?.get(1)
++                    ?.let { profile.setCallExtra(ImsCallProfile.EXTRA_OI, it) }
++                constructor.newInstance(call.callId, call.state, profile) as Any
++            }
++        }.getOrElse {
++            Rlog.w(TAG, "SrvccCall not available: ${it.javaClass.simpleName}")
++            emptyList()
++        }
++        consumer.accept(list)
++    }
++
++    @Suppress("unused")
++    fun notifySrvccCompleted() {
++        // Telephony owns the calls now: end nothing towards it
++        endHandlers.clear()
++        currentSip?.srvccFinished(true)
++    }
++
++    @Suppress("unused")
++    fun notifySrvccFailed() {
++        currentSip?.srvccFinished(false)
++    }
++
++    @Suppress("unused")
++    fun notifySrvccCanceled() {
++        currentSip?.srvccFinished(false)
++    }
++
+     override fun getFeatureState(): Int {
+         Rlog.d(TAG, "$slotId getFeatureState")
+         // always ready for now... Also STATE_INITIALIZING, STATE_UNAVAILABLE
+diff --git a/app/src/main/java/me/phh/sip/SipHandler.kt b/app/src/main/java/me/phh/sip/SipHandler.kt
+index bc0c4e2..80cc703 100644
+--- a/app/src/main/java/me/phh/sip/SipHandler.kt
++++ b/app/src/main/java/me/phh/sip/SipHandler.kt
+@@ -473,7 +473,7 @@ class SipHandler(val ctxt: Context, val slotId: Int) {
+         if (stopped) return
+         imsReady = false
+         myHandler.removeCallbacks(keepalive)
+-        while (activeCallId != null) {
++        while (!srvccInProgress && activeCallId != null) {
+             Rlog.w(TAG, "Connection lost during a call")
+             dropCall()
+         }
+@@ -862,7 +862,7 @@ class SipHandler(val ctxt: Context, val slotId: Int) {
+         synchronized(connectExecutor) { pendingConnect?.cancel(false) }
+         connectExecutor.shutdownNow()
+         myHandler.removeCallbacksAndMessages(null)
+-        while (activeCallId != null) dropCall()
++        while (!srvccInProgress && activeCallId != null) dropCall()
+         controlSocketOrNull()?.let { runCatching { it.close() } }
+         if (::serverSocket.isInitialized) runCatching { serverSocket.serverSocket.close() }
+         if (::serverSocketUdp.isInitialized) runCatching { serverSocketUdp.socket.close() }
+@@ -1205,6 +1205,43 @@ a=sendrecv
+     @Volatile private var outgoingRtpSocket: DatagramSocket? = null
+ 
+     // Closing the RTP socket is what unblocks and ends the media threads
++    // SRVCC: the network moves the call from LTE to CS, the modem carries it from then on (3GPP TS 24.237)
++    @Volatile private var srvccInProgress = false
++    private val srvccTimeout = Runnable { srvccFinished(false) }
++
++    class SrvccInfo(val callId: String, val state: Int, val remoteHeader: String)
++
++    /** Every call to be handed over, with its android.telephony.PreciseCallState */
++    @Synchronized fun srvccStarted(): List<SrvccInfo> {
++        srvccInProgress = true
++        myHandler.removeCallbacks(srvccTimeout)
++        myHandler.postDelayed(srvccTimeout, 30_000L)
++        return (listOfNotNull(currentSlot()) + parked).map { slot ->
++            val outgoing = slot.call?.outgoing ?: (slot.inInvite == null)
++            val state = when {
++                slot.media.started.get() -> if (slot.media.held.get()) 2 else 1
++                outgoing -> 4
++                parked.isNotEmpty() -> 6
++                else -> 5
++            }
++            val remote = if (outgoing) slot.call?.callHeaders?.get("to") else slot.inInvite?.headers?.get("from")
++            SrvccInfo(slot.id, state, remote?.firstOrNull().orEmpty())
++        }
++    }
++
++    /** completed: drop our side without any signalling. Otherwise the calls stay on IMS. */
++    fun srvccFinished(completed: Boolean) {
++        myHandler.removeCallbacks(srvccTimeout)
++        if (!srvccInProgress) return
++        srvccInProgress = false
++        Rlog.d(TAG, "SRVCC " + if (completed) "completed" else "not completed")
++        if (completed) {
++            synchronized(this) { while (activeCallId != null) releaseCall() }
++        } else if (imsNetwork == null) {
++            while (!srvccInProgress && activeCallId != null) dropCall()
++        }
++    }
++
+     @Synchronized private fun releaseCall() {
+         callStopped.set(true)
+         activeCallId = null

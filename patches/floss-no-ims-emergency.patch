@@ -1,0 +1,12 @@
+diff --git a/app/src/main/java/me/phh/ims/PhhImsService.kt b/app/src/main/java/me/phh/ims/PhhImsService.kt
+index 088c26c..f4db11e 100644
+--- a/app/src/main/java/me/phh/ims/PhhImsService.kt
++++ b/app/src/main/java/me/phh/ims/PhhImsService.kt
+@@ -55,7 +55,6 @@ class PhhImsService : ImsService() {
+     override fun querySupportedImsFeatures(): ImsFeatureConfiguration {
+         val builder = ImsFeatureConfiguration.Builder()
+         for (slot in 0 until getSystemService(TelephonyManager::class.java).activeModemCount) {
+-            builder.addFeature(slot, ImsFeature.FEATURE_EMERGENCY_MMTEL)
+             builder.addFeature(slot, ImsFeature.FEATURE_MMTEL)
+         }
+         return builder.build()

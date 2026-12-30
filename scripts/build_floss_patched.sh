@@ -135,6 +135,26 @@ if [ -f "$AMRWB" ]; then
   python3 "$ROOT/scripts/apply_call_volume.py" "$PWD" >&2
 fi
 
+# Emergency calls must stay on CS: Floss has no IMS emergency support (no urn:service:sos, no
+# emergency registration), and without this feature the platform never sends them over IMS.
+log "applying floss-no-ims-emergency.patch"
+git apply "$ROOT/patches/floss-no-ims-emergency.patch" >&2
+if grep -q "FEATURE_EMERGENCY_MMTEL" app/src/main/java/me/phh/ims/PhhImsService.kt; then
+  log "IMS emergency feature is still declared"; exit 1
+fi
+
+# SRVCC: hand an IMS call over to CS when LTE gets weak. Delete the patch file to build without it.
+if [ -f "$ROOT/patches/floss-srvcc.patch" ]; then
+  log "applying floss-srvcc.patch"
+  git apply "$ROOT/patches/floss-srvcc.patch" >&2
+fi
+
+# Session timer refresh, reg event handling, earlier re-REGISTER for short grants (builds on the srvcc patch)
+if [ -f "$ROOT/patches/floss-srvcc.patch" ] && [ -f "$ROOT/patches/floss-refresh.patch" ]; then
+  log "applying floss-refresh.patch"
+  git apply "$ROOT/patches/floss-refresh.patch" >&2
+fi
+
 echo "sdk.dir=$ANDROID_HOME" > local.properties
 chmod +x gradlew
 # Floss is written against a hidden-API android.jar (app/libs) that must win over the public SDK jar.
@@ -217,6 +237,12 @@ if [ -f "$AMRWB" ] && ! grep -qa "me/phh/log/Rlog" "$W/all.dex"; then
 fi
 if [ -f "$ROOT/patches/floss-ut-gba.patch" ] && ! grep -qa "me/phh/sip/GbaCrypto" "$W/all.dex"; then
   log "UT GBA patch not present in the built dex"; exit 1
+fi
+if [ -f "$ROOT/patches/floss-srvcc.patch" ] && ! grep -qa "notifySrvccStarted" "$W/all.dex"; then
+  log "SRVCC patch not present in the built dex"; exit 1
+fi
+if [ -f "$ROOT/patches/floss-refresh.patch" ] && ! grep -qa "Refreshing the session of" "$W/all.dex"; then
+  log "refresh patch not present in the built dex"; exit 1
 fi
 if grep -qa "No response to INVITE" "$W/all.dex"; then
   log "old INVITE timeout patch unexpectedly present in the built dex"; exit 1

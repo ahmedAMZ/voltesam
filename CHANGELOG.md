@@ -1,3 +1,25 @@
+## v3.4.0 (تجريبي)
+- تجديد مؤقت المكالمة (Session Timer) لما نكون المسؤولين عنه، وفي المكالمة الواردة المتصل هو اللي يجدد لو يقدر.
+- معالجة إشعار `reg`: لو الشبكة لغت التسجيل نسجل من جديد.
+- تجديد التسجيل بدري لو الشبكة دّت مدة أقصر من المنبّه.
+
+**English**
+- Refreshes the SIP session timer when we are the refresher; on incoming calls the caller refreshes if it can.
+- Handles the `reg` event: registers again if the network ends the registration.
+- Re-registers earlier when the granted lifetime is shorter than the periodic alarm.
+
+## v3.3.0 (تجريبي)
+- SRVCC: دعم تحويل المكالمة من IMS لـ 3G/2G لما 4G تضعف (محتاج المودم والشبكة يدعموه).
+
+**English**
+- SRVCC support in the IMS service: hand a call over to CS when LTE gets weak (needs modem and network support).
+
+## v3.2.2 (تجريبي)
+- مكالمات الطوارئ بقت تمشي على الشبكة العادية (CS): Floss مبقاش يعلن دعم الطوارئ عبر IMS لأنه مش منفذه.
+
+**English**
+- Emergency calls stay on CS: Floss no longer declares IMS emergency support, which it does not implement.
+
 ## v3.2.1 (تجريبي)
 - كود USSD أثناء مكالمة VoLTE / الواي فاي مبقاش ينزل لـ 3G ويفصل المكالمة: بيتجرب على IMS بس، ولو الشبكة مش بتدعمه بيفشل والمكالمة تفضل.
 

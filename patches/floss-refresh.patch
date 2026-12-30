@@ -1,0 +1,174 @@
+diff --git a/app/src/main/java/me/phh/ims/PhhImsService.kt b/app/src/main/java/me/phh/ims/PhhImsService.kt
+index f4db11e..8c033bd 100644
+--- a/app/src/main/java/me/phh/ims/PhhImsService.kt
++++ b/app/src/main/java/me/phh/ims/PhhImsService.kt
+@@ -36,6 +36,17 @@ class PhhImsService : ImsService() {
+ 
+         this.armPeriodicRegisterAlarm()
+     }
++    @Volatile private var registerDelayMs = 3_000_000L
++
++    fun setRegisterLifetime(seconds: Long) {
++        val early = if (seconds > 1200) seconds - 600 else seconds / 2
++        val delay = (early * 1000).coerceIn(60_000L, 3_000_000L)
++        if (delay != registerDelayMs) {
++            registerDelayMs = delay
++            armPeriodicRegisterAlarm()
++        }
++    }
++
+     fun armPeriodicRegisterAlarm() {
+         val alarmManager = this.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+         val intent = Intent(receiver.ALARM_PERIODIC_REGISTER).setPackage(packageName)
+@@ -45,7 +56,7 @@ class PhhImsService : ImsService() {
+         // doze: alarm will re-arm itself.
+         alarmManager.setAndAllowWhileIdle(
+             AlarmManager.ELAPSED_REALTIME_WAKEUP,
+-            SystemClock.elapsedRealtime() + 3_000_000,
++            SystemClock.elapsedRealtime() + registerDelayMs,
+             pendingIntent
+         )
+         Rlog.d(TAG, "Alarm set")
+diff --git a/app/src/main/java/me/phh/sip/SipHandler.kt b/app/src/main/java/me/phh/sip/SipHandler.kt
+index a81d80c..4d4e72f 100644
+--- a/app/src/main/java/me/phh/sip/SipHandler.kt
++++ b/app/src/main/java/me/phh/sip/SipHandler.kt
+@@ -421,6 +421,14 @@ class SipHandler(val ctxt: Context, val slotId: Int) {
+             if (response.statusCode >= 300) referred.finish(response.statusCode)
+             return true
+         }
++        val refreshKey = "$callId ${response.headers["cseq"]?.firstOrNull()}"
++        if (refreshKey in pendingRefreshes) {
++            if (response.statusCode >= 200) {
++                pendingRefreshes.remove(refreshKey)
++                Rlog.d(TAG, "Session refresh answered ${response.statusCode}")
++            }
++            return true
++        }
+         val reinvite = pendingReinvite
+         if (reinvite != null && callId == reinvite.callId &&
+             response.headers["cseq"]?.firstOrNull() == reinvite.cseq) {
+@@ -1006,6 +1014,15 @@ class SipHandler(val ctxt: Context, val slotId: Int) {
+             return false
+         }
+ 
++        val contacts = response.headers["contact"].orEmpty().flatMap { it.split(Regex(",\\s*(?=<)")) }
++        val ours = contacts.filter { it.contains(imei.substring(0, 8)) }.ifEmpty { contacts }
++        val granted = ours.mapNotNull { Regex(";\\s*expires=(\\d+)").find(it)?.groupValues?.get(1)?.toLongOrNull() }
++            .maxOrNull() ?: response.headers["expires"]?.firstOrNull()?.trim()?.toLongOrNull()
++        if (granted != null && granted > 0) {
++            Rlog.d(TAG, "Registration granted for $granted s")
++            me.phh.ims.PhhImsService.instance?.setRegisterLifetime(granted)
++        }
++
+         // RFC 3608: preload Service-Route as is; Path is only meant for the registrar
+         val route = response.headers.getOrDefault("service-route", emptyList())
+ 
+@@ -1240,6 +1257,51 @@ a=sendrecv
+         }
+     }
+ 
++    // Session timer (RFC 4028): when we are the refresher, an UPDATE at half time keeps the call alive
++    private val pendingRefreshes = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
++
++    private fun scheduleSessionRefresh(callId: String, interval: Int) {
++        val delayMs = maxOf(interval, 90) * 500L
++        myHandler.postDelayed({
++            val slot = synchronized(this) {
++                if (activeCallId == callId) currentSlot() else findParked(callId)
++            } ?: return@postDelayed
++            if (stopped) return@postDelayed
++            sendSessionRefresh(slot, interval)
++            scheduleSessionRefresh(callId, interval)
++        }, delayMs)
++    }
++
++    private fun sendSessionRefresh(slot: Slot, interval: Int) {
++        val call = slot.call ?: return
++        val invite = slot.inInvite
++        val target: String
++        val dialog: SipHeadersMap
++        if (call.outgoing) {
++            target = call.remoteTarget ?: return
++            dialog = call.callHeaders.filterKeys { it in listOf("from", "to", "call-id", "route") }
++        } else {
++            if (invite == null) return
++            target = extractDestinationFromContact(invite.headers["contact"]?.firstOrNull() ?: return)
++            dialog = mapOf(
++                "from" to (call.callHeaders["to"] ?: return),
++                "to" to (invite.headers["from"] ?: return),
++                "call-id" to (invite.headers["call-id"] ?: return),
++                "route" to invite.headers.getOrDefault("record-route", emptyList())
++                    .flatMap { it.split(Regex(",\\s*(?=<)")) })
++        }
++        // We send the request, so in this transaction we are the UAC
++        val headers = commonHeaders + dialog + """
++            Session-Expires: $interval;refresher=uac
++            Supported: timer
++            Contact: ${dialogContact()}
++            """.toSipHeadersMap() + accessNetworkInfo()
++        val request = SipRequest(SipMethod.UPDATE, target, headers)
++        pendingRefreshes.add(request.headers["call-id"]!![0] + " " + request.headers["cseq"]!![0])
++        Rlog.d(TAG, "Refreshing the session of ${slot.id}")
++        send(request)
++    }
++
+     @Synchronized private fun releaseCall() {
+         callStopped.set(true)
+         activeCallId = null
+@@ -1651,8 +1713,18 @@ a=sendrecv
+                 return@worker
+             }
+             val myHeaders = call.callHeaders
++            // The caller refreshes when it can, otherwise we do
++            val offered = incomingInvite?.headers?.get("session-expires")?.firstOrNull().orEmpty()
++            val canRefresh = incomingInvite?.headers?.get("supported").orEmpty().any { it.contains("timer") }
++            val seInterval = maxOf(offered.substringBefore(';').trim().toIntOrNull() ?: 900, 90)
++            val seRefresher = when {
++                offered.contains("refresher=uas") -> "uas"
++                offered.contains("refresher=uac") || canRefresh -> "uac"
++                else -> "uas"
++            }
++            if (seRefresher == "uas" && newId != null) scheduleSessionRefresh(newId, seInterval)
+             val myHeaders3 = myHeaders - "rseq" - "security-verify" + """
+-                Session-Expires: 900;refresher=uas
++                Session-Expires: $seInterval;refresher=$seRefresher
+                 P-Preferred-Identity: <$mySip>
+                 Contact: ${dialogContact()}
+                 Content-Type: application/sdp
+@@ -1968,6 +2040,12 @@ a=sendrecv
+                     send(msg2)
+                     callStarted.set(true)
+                     Rlog.d(TAG, "Invite got SUCCESS")
++                    resp.headers["session-expires"]?.firstOrNull()?.let { se ->
++                        if (se.contains("refresher=uac")) {
++                            se.substringBefore(';').trim().toIntOrNull()
++                                ?.let { scheduleSessionRefresh(callId, it) }
++                        }
++                    }
+                 } else {
+                     Rlog.d(TAG, "Invite got status ${resp.statusCode} = ${resp.statusString}")
+                     if(resp.statusCode >= 300) {
+@@ -2330,7 +2408,22 @@ a=sendrecv
+     }
+     @Volatile private var pendingRefer: Refer? = null
+ 
++    private fun handleRegEvent(body: String) {
++        val states = Regex("<(?:\\w+:)?registration\\b[^>]*\\bstate=\"(\\w+)\"").findAll(body)
++            .map { it.groupValues[1] }.toList()
++        Rlog.d(TAG, "reg event, registration states $states")
++        // Old contacts show up as terminated after every refresh: only act when nothing is active
++        if ("terminated" in states && "active" !in states) {
++            reregisterWhenIdle("the network ended the registration")
++        }
++    }
++
+     fun handleNotify(request: SipRequest): Int {
++        val eventName = (request.headers["event"] ?: request.headers["o"])?.firstOrNull()?.trim()?.lowercase()
++        if (eventName?.startsWith("reg") == true) {
++            handleRegEvent(request.body.toString(Charsets.UTF_8))
++            return 200
++        }
+         val refer = pendingRefer ?: return 200
+         if (request.headers["call-id"]?.firstOrNull() != refer.callId) return 200
+         val event = (request.headers["event"] ?: request.headers["o"])?.firstOrNull()?.lowercase() ?: return 200
